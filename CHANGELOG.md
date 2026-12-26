@@ -6,6 +6,8 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0
 
 ## [Unreleased]
 
+## [0.0.1-beta5] - 2026-12-26
+
 ### Added
 - Support for Minecraft **26.2**, **26.3**, **26.4** and **26.4.1**, and for **Velocity 4.4.1**.
 - Paper premium auto-login for the 26.4 key exchange that replaced the RSA login handshake.
@@ -14,7 +16,7 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0
 - Velocity limbo: 26.2+ clients could not decode login success or join game, and 26.3+ clients could not decode chunk data.
 - Paper: kicking a player during premium login failed on 26.x servers.
 - Paper: the premium session check now uses the server's session service, so ViaVersion can translate it.
-- Paper: the Velocity forwarding guard reads `config/paper-global.yml` again. A server with Velocity forwarding enabled now refuses to start NexAuth, as intended; previously the check never triggered on modern Paper.
+- Paper: the Velocity forwarding guard works again. A server with Velocity forwarding enabled now refuses to start NexAuth, as intended; previously the check never triggered on modern Paper.
 - The build works on a clean checkout again (the Libby Gradle plugin it needed is no longer published).
 
 ### Changed
@@ -105,7 +107,8 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0
 ### Security
 - Documented the beta release as pre-production and recommended backups/testing before use.
 
-[Unreleased]: https://github.com/Xreatlabs/NexAuth/compare/0.0.1-beta4...HEAD
+[Unreleased]: https://github.com/Xreatlabs/NexAuth/compare/0.0.1-beta5...HEAD
+[0.0.1-beta5]: https://github.com/Xreatlabs/NexAuth/compare/0.0.1-beta4...0.0.1-beta5
 [0.0.1-beta4]: https://github.com/Xreatlabs/NexAuth/compare/0.0.1-beta3...0.0.1-beta4
 [0.0.1-beta3]: https://github.com/Xreatlabs/NexAuth/compare/0.0.1-beta2...0.0.1-beta3
 [0.0.1-beta2]: https://github.com/Xreatlabs/NexAuth/compare/0.0.1-beta...0.0.1-beta2

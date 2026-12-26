@@ -1,5 +1,26 @@
 # NexAuth Release Notes
 
+## NexAuth 0.0.1-beta5
+
+### Minecraft 26.4.1 and Velocity 4.4.1
+
+#### What's New
+- Support for Minecraft **26.2**, **26.3**, **26.4** and **26.4.1**, and for **Velocity 4.4.1**
+- Premium auto-login on Paper works with the new login encryption introduced in 26.4
+
+#### Fixes
+- Players on 26.2 and newer can get through the built-in Velocity limbo again
+- Kicking a player during premium login no longer fails on Paper 26.x
+
+#### Before You Update
+- **Paper with Velocity forwarding enabled:** NexAuth now refuses to start. Install it on the proxy instead. This was always intended, but the check did not work on modern Paper.
+- **Requirements:** Paper/Purpur 1.20 to 26.4.1, or Velocity. Java 21 or newer (Paper 26.x and Velocity 4.x need Java 25).
+- This is a beta. Back up your database before updating.
+
+**Full Changelog**: https://github.com/Xreatlabs/NexAuth/compare/0.0.1-beta4...0.0.1-beta5
+
+---
+
 ## NexAuth 0.0.1-beta4
 
 ### Beta Release
