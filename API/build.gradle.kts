@@ -11,12 +11,13 @@ repositories {
 dependencies {
     api("javax.annotation:javax.annotation-api:1.3.2")
     compileOnly("com.google.code.findbugs:jsr305:3.0.2")
-    compileOnly("com.google.guava:guava:33.4.8-jre")
-    compileOnly("net.kyori:adventure-api:4.14.0")
-    compileOnly("org.jetbrains:annotations:26.0.2")
+    compileOnly("com.google.guava:guava:33.8.0-jre")
+    compileOnly("net.kyori:adventure-api:5.2.0")
+    compileOnly("org.jetbrains:annotations:26.1.0")
 
-    testImplementation(platform("org.junit:junit-bom:5.11.4"))
+    testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
 tasks.test {
@@ -27,7 +28,18 @@ tasks.withType<JavaCompile> {
     options.compilerArgs.add("-parameters")
 }
 
+tasks.named<JavaCompile>("compileJava") {
+    options.release.set(21)
+}
+
+configurations.matching { it.name.endsWith("Classpath") }.configureEach {
+    attributes.attribute(org.gradle.api.attributes.java.TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 25)
+}
+
 java {
+    toolchain {
+        languageVersion.set(JavaLanguageVersion.of(25))
+    }
     withSourcesJar()
     withJavadocJar()
 }

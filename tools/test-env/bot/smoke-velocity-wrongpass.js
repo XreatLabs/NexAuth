@@ -6,7 +6,7 @@ import mineflayer from 'mineflayer';
  * connection (player stays in limbo, can retry).
  */
 
-const version = process.argv[2] || '1.21.11';
+const version = process.argv[2] || '26.1';
 const username = process.argv[3] || `W${Date.now().toString(36).slice(-8)}`;
 const password = process.env.MC_TEST_PASSWORD || 'TestPass123!';
 const wrongPassword = process.env.MC_TEST_WRONG_PASSWORD || 'WrongPass456!';

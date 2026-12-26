@@ -8,7 +8,7 @@ package xyz.xreatlabs.nexauth.velocity.limbo;
 
 import io.netty.buffer.ByteBuf;
 import java.util.List;
-import net.kyori.adventure.nbt.CompoundBinaryTag;
+import net.kyori.adventure.nbt.BinaryTag;
 
 /**
  * Configuration-state registry data. Two shapes: 764-765 sends a single verbatim codec_1_20 NBT;
@@ -39,10 +39,10 @@ public final class PacketRegistryData {
     Buf.writeVarInt(buf, entries.size());
     for (RegistryData.Entry entry : entries) {
       Buf.writeString(buf, entry.name());
-      CompoundBinaryTag element = entry.element();
+      BinaryTag element = entry.element();
       if (element != null) {
         buf.writeBoolean(true);
-        Buf.writeCompoundTag(buf, element, protocol);
+        Buf.writeNetworkTag(buf, element);
       } else {
         buf.writeBoolean(false);
       }

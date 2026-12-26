@@ -20,6 +20,7 @@ import io.netty.channel.socket.nio.NioServerSocketChannel;
 import java.net.InetSocketAddress;
 import java.util.Collections;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,6 +28,7 @@ import org.slf4j.LoggerFactory;
 public final class LimboServer {
 
   private final LimboSettings settings;
+  private final UUID sessionId = UUID.randomUUID();
   private final Set<LimboConnection> connections = ConcurrentHashMap.newKeySet();
 
   private EventLoopGroup bossGroup;
@@ -62,6 +64,10 @@ public final class LimboServer {
 
   public int connectionCount() {
     return connections.size();
+  }
+
+  UUID sessionId() {
+    return sessionId;
   }
 
   public LimboSettings settings() {

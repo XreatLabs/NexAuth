@@ -29,12 +29,14 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Full-stack test: a real {@link LimboServer} on an ephemeral port, driven by a local netty client
  * stub with the same framing the limbo itself uses. Covers the status ping, the NONE-forwarding
- * login path for a modern protocol (766) through configuration into play, and the below-floor
- * protocol rejection.
+ * login path for modern protocols (1.20.5 and 1.21.9 through 26.4.1) through configuration into
+ * play, and the below-floor protocol rejection.
  */
 class LimboServerIT {
 
@@ -105,14 +107,15 @@ class LimboServerIT {
     client.releasePending();
   }
 
-  @Test
+  @ParameterizedTest
+  @ValueSource(ints = {MODERN_PROTOCOL, 773, 774, 775, 776, 777, 778, 779})
   @Timeout(value = 30, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-  void noneLoginReachesPlayOnModernProtocol() throws Exception {
+  void noneLoginReachesPlayOnModernProtocol(int protocol) throws Exception {
     ClientStub client = connect();
 
     ByteBuf handshake = Unpooled.buffer();
     Buf.writeVarInt(handshake, 0x00);
-    Buf.writeVarInt(handshake, MODERN_PROTOCOL);
+    Buf.writeVarInt(handshake, protocol);
     Buf.writeString(handshake, "localhost");
     handshake.writeShort(25565);
     Buf.writeVarInt(handshake, 2); // next state: login
@@ -121,7 +124,7 @@ class LimboServerIT {
     ByteBuf start = Unpooled.buffer();
     Buf.writeVarInt(start, 0x00); // login start
     Buf.writeString(start, "Kraters");
-    // 766 (1.20.5) login_start: uuid is always present from 764 on.
+    // login_start: uuid is always present from 764 on.
     Buf.writeUuid(start, Forwarding.offlineUuid("Kraters"));
     client.send(start);
 
@@ -131,7 +134,16 @@ class LimboServerIT {
     assertEquals("NexAuth", Buf.readString(success, 256), "constant limbo profile name");
     assertEquals(0, Buf.readVarInt(success), "empty properties array");
     // 766-767 append the strict-error-handling boolean; Velocity's decode reads it unconditionally.
-    assertTrue(success.readBoolean(), "strict error handling flag must be present and true");
+    if (protocol < 768) {
+      assertTrue(success.readBoolean(), "strict error handling flag must be present and true");
+    }
+    // Field order as Velocity decodes it: a session id from 26.2, an options byte from 26.4.
+    if (protocol >= 776) {
+      Buf.readUuid(success);
+    }
+    if (protocol >= 778) {
+      assertEquals(0, success.readByte(), "no connection options: the limbo never compresses");
+    }
     assertFalse(success.isReadable(), "login success must be fully consumed");
     success.release();
 
@@ -140,26 +152,29 @@ class LimboServerIT {
     Buf.writeVarInt(loginAck, 0x03); // serverbound login_acknowledged, id 3 in every version
     client.send(loginAck);
 
-    // 766 goes through the configuration state: known packs first.
+    // 766+ goes through the configuration state: known packs first.
     ByteBuf knownPacks = client.nextPacket();
     int knownPacksId = Buf.readVarInt(knownPacks);
     assertEquals(
-        PacketRegistry.id(PacketRegistry.Out.SELECT_KNOWN_PACKS, MODERN_PROTOCOL),
+        PacketRegistry.id(PacketRegistry.Out.SELECT_KNOWN_PACKS, protocol),
         knownPacksId,
-        "SELECT_KNOWN_PACKS id for 766");
+        "SELECT_KNOWN_PACKS id");
     knownPacks.release();
 
     ByteBuf packResponse = Unpooled.buffer();
-    Buf.writeVarInt(packResponse, 0x07); // serverbound select_known_packs at 766
+    Buf.writeVarInt(packResponse, 0x07); // serverbound select_known_packs
     Buf.writeVarInt(packResponse, 0); // no packs
     client.send(packResponse);
 
     // Per-registry data and tags follow, then finish_configuration — acknowledge it to spawn.
     int finishConfigurationId =
-        PacketRegistry.id(PacketRegistry.Out.FINISH_CONFIGURATION, MODERN_PROTOCOL);
-    int joinGameId = PacketRegistry.id(PacketRegistry.Out.JOIN_GAME, MODERN_PROTOCOL);
-    int keepAliveId = PacketRegistry.id(PacketRegistry.Out.KEEP_ALIVE, MODERN_PROTOCOL);
+        PacketRegistry.id(PacketRegistry.Out.FINISH_CONFIGURATION, protocol);
+    int joinGameId = PacketRegistry.id(PacketRegistry.Out.JOIN_GAME, protocol);
+    int keepAliveId = PacketRegistry.id(PacketRegistry.Out.KEEP_ALIVE, protocol);
 
+    int registryDataId = PacketRegistry.id(PacketRegistry.Out.REGISTRY_DATA, protocol);
+
+    int registries = 0;
     boolean sawFinishConfiguration = false;
     boolean sawJoinGame = false;
     boolean sawKeepAlive = false;
@@ -170,10 +185,12 @@ class LimboServerIT {
         break;
       }
       int id = Buf.readVarInt(packet);
-      if (id == finishConfigurationId && !sawFinishConfiguration) {
+      if (id == registryDataId && !sawFinishConfiguration) {
+        registries++;
+      } else if (id == finishConfigurationId && !sawFinishConfiguration) {
         sawFinishConfiguration = true;
         ByteBuf finishAck = Unpooled.buffer();
-        Buf.writeVarInt(finishAck, 0x03); // serverbound configuration_end ack at 766
+        Buf.writeVarInt(finishAck, 0x03); // serverbound configuration_end ack
         client.send(finishAck);
       } else if (id == joinGameId) {
         sawJoinGame = true;
@@ -188,6 +205,10 @@ class LimboServerIT {
     }
 
     assertTrue(sawFinishConfiguration, "client must receive finish_configuration");
+    assertEquals(
+        RegistryData.get().codecConfigurationModern(protocol).keySet().size(),
+        registries,
+        "one registry_data packet per registry");
     assertTrue(sawJoinGame, "client must reach play state and receive JoinGame");
     assertTrue(sawKeepAlive, "client must receive a play keepalive");
     assertEquals(1, server.connectionCount(), "connection is registered while in play");

@@ -3,10 +3,10 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 RUN_DIR="$REPO_ROOT/run"
-PAPER_VERSION="${PAPER_VERSION:-26.1.2}"
-VELOCITY_VERSION="${VELOCITY_VERSION:-3.5.0-SNAPSHOT}"
-VIA_VERSION="${VIA_VERSION:-5.9.1}"
-JAVA_HOME_BUILD="${JAVA_HOME_BUILD:-/usr/lib/jvm/java-21-openjdk-amd64}"
+PAPER_VERSION="${PAPER_VERSION:-26.4.1}"
+VELOCITY_VERSION="${VELOCITY_VERSION:-4.4.1}"
+VIA_VERSION="${VIA_VERSION:-5.13.2}"
+JAVA_HOME_BUILD="${JAVA_HOME_BUILD:-/usr/lib/jvm/java-25-openjdk-amd64}"
 
 mkdir -p "$RUN_DIR/paper/plugins" "$RUN_DIR/velocity/plugins" "$RUN_DIR/bot" "$RUN_DIR/logs" "$RUN_DIR/cache"
 
@@ -26,8 +26,12 @@ download_if_missing() {
 
 paper_url="$(fill_url paper "$PAPER_VERSION")"
 velocity_url="$(fill_url velocity "$VELOCITY_VERSION")"
-download_if_missing "$paper_url" "$RUN_DIR/paper/server.jar"
-download_if_missing "$velocity_url" "$RUN_DIR/velocity/server.jar"
+# Cached under the version's own name, so changing a version really replaces the server jar.
+download_if_missing "$paper_url" "$RUN_DIR/cache/paper-$PAPER_VERSION.jar"
+download_if_missing "$velocity_url" "$RUN_DIR/cache/velocity-$VELOCITY_VERSION.jar"
+cp "$RUN_DIR/cache/paper-$PAPER_VERSION.jar" "$RUN_DIR/paper/server.jar"
+cp "$RUN_DIR/cache/velocity-$VELOCITY_VERSION.jar" "$RUN_DIR/velocity/server.jar"
+rm -f "$RUN_DIR"/paper/plugins/Via{Version,Backwards}-*.jar
 download_if_missing "https://github.com/ViaVersion/ViaVersion/releases/download/$VIA_VERSION/ViaVersion-$VIA_VERSION.jar" "$RUN_DIR/paper/plugins/ViaVersion-$VIA_VERSION.jar"
 download_if_missing "https://github.com/ViaVersion/ViaBackwards/releases/download/$VIA_VERSION/ViaBackwards-$VIA_VERSION.jar" "$RUN_DIR/paper/plugins/ViaBackwards-$VIA_VERSION.jar"
 
@@ -39,6 +43,7 @@ cat > "$RUN_DIR/paper/server.properties" <<'PROPS'
 server-port=25566
 online-mode=false
 enforce-secure-profile=false
+white-list=false
 motd=NexAuth Local Backend
 spawn-protection=0
 view-distance=4

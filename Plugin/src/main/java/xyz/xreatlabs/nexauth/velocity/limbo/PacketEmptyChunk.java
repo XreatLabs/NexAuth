@@ -17,6 +17,9 @@ public final class PacketEmptyChunk {
     1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 3, -1, -1, 0, 0,
   };
 
+  // 26.3+ writes bit sets as byte arrays instead of long arrays: the same 18 empty block sections.
+  private static final byte[] LIGHT_DATA_BYTE_BIT_SETS = {0, 0, 0, 3, -1, -1, 3, 0, 0};
+
   private final int x;
   private final int z;
 
@@ -54,6 +57,10 @@ public final class PacketEmptyChunk {
     }
 
     Buf.writeVarInt(buf, 0); // block entities
-    buf.writeBytes(LIGHT_DATA, 1, LIGHT_DATA.length - 1); // 14 raw light bytes
+    if (protocol >= 777) {
+      buf.writeBytes(LIGHT_DATA_BYTE_BIT_SETS);
+    } else {
+      buf.writeBytes(LIGHT_DATA, 1, LIGHT_DATA.length - 1); // 14 raw light bytes
+    }
   }
 }

@@ -17,7 +17,7 @@ JAVA25=${JAVA25:-/usr/lib/jvm/java-25-openjdk-amd64/bin/java}
 if [[ -n "${VERSIONS:-}" ]]; then
   read -r -a versions <<< "$VERSIONS"
 else
-  versions=(1.20 1.20.2 1.20.4 1.20.6 1.21 1.21.3 1.21.4 1.21.5 1.21.6 1.21.8 1.21.10 1.21.11 26.1.2)
+  versions=(1.20 1.20.2 1.20.4 1.20.6 1.21 1.21.3 1.21.4 1.21.5 1.21.6 1.21.8 1.21.10 1.21.11 26.1.2 26.2 26.3 26.4.1)
 fi
 
 mkdir -p "$CACHE" "$WORKBASE" "$DATA_CACHE"
@@ -35,7 +35,8 @@ paper_url() {
 
 bot_version() {
   case "$1" in
-    26.1.2) printf '1.21.11' ;;
+    # 26.1 is the newest protocol mineflayer speaks; ViaBackwards bridges newer servers.
+    26.*) printf '26.1' ;;
     *) printf '%s' "$1" ;;
   esac
 }
@@ -75,7 +76,7 @@ stop_server() {
 wait_log() {
   local pid="$1" log="$2" pattern="$3" seconds="$4"
   for _ in $(seq 1 "$seconds"); do
-    if rg -q "$pattern" "$log" 2>/dev/null; then return 0; fi
+    if grep -Eq "$pattern" "$log" 2>/dev/null; then return 0; fi
     if ! kill -0 "$pid" 2>/dev/null; then return 1; fi
     sleep 1
   done
@@ -85,7 +86,7 @@ wait_log() {
 wait_log_and_port() {
   local pid="$1" log="$2" pattern="$3" seconds="$4"
   for _ in $(seq 1 "$seconds"); do
-    if rg -q "$pattern" "$log" 2>/dev/null && timeout 1 bash -c '</dev/tcp/127.0.0.1/25565' 2>/dev/null; then return 0; fi
+    if grep -Eq "$pattern" "$log" 2>/dev/null && timeout 1 bash -c '</dev/tcp/127.0.0.1/25565' 2>/dev/null; then return 0; fi
     if ! kill -0 "$pid" 2>/dev/null; then return 1; fi
     sleep 1
   done
@@ -129,6 +130,7 @@ for version in "${versions[@]}"; do
     'server-port=25565' \
     'online-mode=false' \
     'enforce-secure-profile=false' \
+    'white-list=false' \
     'motd=NexAuth Paper boundary matrix' \
     'spawn-protection=0' \
     'view-distance=2' \
@@ -148,9 +150,9 @@ for version in "${versions[@]}"; do
       stop_server
       continue
     fi
-    if rg -q 'IllegalAccessError|CorruptedFrameException|larger than expected|too small|\[.*ERROR\]' "$first_log"; then
+    if grep -Eq 'IllegalAccessError|CorruptedFrameException|larger than expected|too small|\[.*ERROR\]' "$first_log"; then
       echo "FIRST_LOG_ERROR $version"
-      rg -n 'IllegalAccessError|CorruptedFrameException|larger than expected|too small|\[.*ERROR\]' "$first_log" || true
+      grep -En 'IllegalAccessError|CorruptedFrameException|larger than expected|too small|\[.*ERROR\]' "$first_log" || true
       printf '%s\t%s\tFIRST_LOG_ERROR\n' "$version" "$bver" >> "$results"
       failed=1
       stop_server
@@ -171,9 +173,9 @@ for version in "${versions[@]}"; do
     cp -a "$server_dir/plugins/NexAuth" "$DATA_CACHE/NexAuth" || true
     name="B$(printf '%s' "$version" | tr -cd '0-9')$(date +%S)"
     if (cd "$BOTDIR" && MC_PORT=25565 MC_TEST_TIMEOUT=60000 node smoke-paper.js "$bver" "$name"); then
-      if rg -q 'IllegalAccessError|CorruptedFrameException|larger than expected|too small|\[.*ERROR\]' "$log"; then
+      if grep -Eq 'IllegalAccessError|CorruptedFrameException|larger than expected|too small|\[.*ERROR\]' "$log"; then
         echo "LOG_ERROR $version"
-        rg -n 'IllegalAccessError|CorruptedFrameException|larger than expected|too small|\[.*ERROR\]' "$log" || true
+        grep -En 'IllegalAccessError|CorruptedFrameException|larger than expected|too small|\[.*ERROR\]' "$log" || true
         printf '%s\t%s\tLOG_ERROR\n' "$version" "$bver" >> "$results"
         failed=1
       else

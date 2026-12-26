@@ -173,7 +173,32 @@ class PacketRegistryTest {
     return -1;
   }
 
-  // --- pinned ids, verbatim from the packetevents 2.13.0 probe ---
+  // --- ids pinned from Mojang's own reports/packets.json for each release ---
+
+  @Test
+  void pinsVanillaIdsForTheNewestReleases() {
+    // protocols 1.21.11, 26.1.x, 26.2, 26.3, 26.4, 26.4.1
+    int[] protocols = {774, 775, 776, 777, 778, 779};
+    assertIds(PacketRegistry.Out.JOIN_GAME, protocols, 48, 49, 49, 50, 51, 51);
+    assertIds(PacketRegistry.Out.KEEP_ALIVE, protocols, 43, 44, 44, 45, 46, 46);
+    assertIds(PacketRegistry.Out.PLAYER_ABILITIES, protocols, 62, 64, 64, 65, 66, 66);
+    assertIds(PacketRegistry.Out.POSITION_LOOK, protocols, 70, 72, 72, 73, 74, 74);
+    assertIds(PacketRegistry.Out.SPAWN_POSITION, protocols, 95, 97, 97, 99, 100, 100);
+    assertIds(PacketRegistry.Out.START_WAITING_CHUNKS, protocols, 38, 38, 38, 39, 40, 40);
+    assertIds(PacketRegistry.Out.CHUNK_DATA, protocols, 44, 45, 45, 46, 47, 47);
+    assertIds(PacketRegistry.Out.DECLARE_COMMANDS, protocols, 16, 16, 16, 16, 17, 17);
+    assertIds(PacketRegistry.Out.PLAY_DISCONNECT, protocols, 32, 32, 32, 32, 33, 33);
+    assertIds(PacketRegistry.Out.UPDATE_TAGS, protocols, 13, 13, 13, 14, 14, 14);
+    assertIds(PacketRegistry.Out.SELECT_KNOWN_PACKS, protocols, 14, 14, 14, 15, 15, 15);
+  }
+
+  private static void assertIds(PacketRegistry.Out packet, int[] protocols, int... ids) {
+    for (int i = 0; i < protocols.length; i++) {
+      assertEquals(ids[i], PacketRegistry.id(packet, protocols[i]), packet + " @ " + protocols[i]);
+    }
+  }
+
+  // --- pinned ids, verbatim from the packetevents mapping tables ---
 
   @Test
   void pinsProbeReportIdsVerbatim() {
@@ -230,7 +255,7 @@ class PacketRegistryTest {
     assertEquals(56, PacketRegistry.id(PacketRegistry.Out.PLAYER_ABILITIES, 767));
     assertEquals(64, PacketRegistry.id(PacketRegistry.Out.PLAYER_ABILITIES, 776));
 
-    assertEquals(77, PacketRegistry.id(PacketRegistry.Out.SPAWN_POSITION, 735));
+    assertEquals(66, PacketRegistry.id(PacketRegistry.Out.SPAWN_POSITION, 735));
     assertEquals(66, PacketRegistry.id(PacketRegistry.Out.SPAWN_POSITION, 754));
     assertEquals(82, PacketRegistry.id(PacketRegistry.Out.SPAWN_POSITION, 764));
     assertEquals(86, PacketRegistry.id(PacketRegistry.Out.SPAWN_POSITION, 766));

@@ -7,6 +7,6 @@
     "start": "node index.js"
   },
   "dependencies": {
-    "mineflayer": "^4.37.1"
+    "mineflayer": "^4.39.1"
   }
 }

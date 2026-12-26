@@ -9,12 +9,14 @@ package xyz.xreatlabs.nexauth.velocity.limbo;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufOutputStream;
 import io.netty.buffer.ByteBufUtil;
+import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.DecoderException;
 import io.netty.handler.codec.EncoderException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.UUID;
+import net.kyori.adventure.nbt.BinaryTag;
 import net.kyori.adventure.nbt.BinaryTagIO;
 import net.kyori.adventure.nbt.CompoundBinaryTag;
 
@@ -120,6 +122,20 @@ final class Buf {
       }
     } catch (IOException e) {
       throw new EncoderException("Cannot write NBT CompoundTag", e);
+    }
+  }
+
+  /** Writes any tag in the nameless network form used from 1.20.2: type id, then payload. */
+  static void writeNetworkTag(ByteBuf buf, BinaryTag tag) {
+    ByteBuf wrapper = Unpooled.buffer();
+    try {
+      // adventure-nbt only writes compounds at the root, so wrap the tag and cut it back out:
+      // [compound][type][empty name: 2 bytes][payload][end]
+      writeCompoundTag(wrapper, CompoundBinaryTag.builder().put("", tag).build(), 764);
+      buf.writeByte(wrapper.getByte(1));
+      buf.writeBytes(wrapper, 4, wrapper.writerIndex() - 5);
+    } finally {
+      wrapper.release();
     }
   }
 }

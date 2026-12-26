@@ -19,7 +19,7 @@ import mineflayer from 'mineflayer';
  * Exit codes: 0 pass, 1 kick/error/end, 2 stage timeout.
  */
 
-const version = process.argv[2] || '1.21.11';
+const version = process.argv[2] || '26.1';
 const username = process.argv[3] || `S${Date.now().toString(36).slice(-8)}`;
 const password = process.env.MC_TEST_PASSWORD || 'TestPass123!';
 const timeoutMs = Number(process.env.MC_TEST_TIMEOUT || 60000);
@@ -110,7 +110,9 @@ let sentRegister = false;
 let sentLogin = false;
 let chatBlockedUntil = 0;
 function safeChat(text) {
-  if (Date.now() < chatBlockedUntil) {
+  // A chat command written during the server switch is not a valid configuration
+  // packet, and the proxy disconnects the client for it.
+  if (Date.now() < chatBlockedUntil || bot._client.state !== 'play') {
     setTimeout(() => safeChat(text), 1500);
     return;
   }
@@ -185,3 +187,11 @@ watch('S3-register-reply', 30000, () => stage.registered, '"Registered!" reply')
 watch('S4-authorized', 45000, () => stage.authorized, 'authorization confirmed');
 watch('S5-backend-transfer', timeoutMs, () => stage.configReentry && stage.backendSpawn,
   'config re-entry + backend-marker spawn');
+
+const allStagesPassed = setInterval(() => {
+  if (stage.playReached && stage.keepalivesBeforeTransfer >= 1 && stage.registered
+      && stage.authorized && stage.configReentry && stage.backendSpawn) {
+    clearInterval(allStagesPassed);
+    finish(0, `${ts()} PASS all stages`);
+  }
+}, 200);

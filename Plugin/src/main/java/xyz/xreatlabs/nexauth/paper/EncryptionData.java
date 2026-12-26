@@ -6,7 +6,18 @@
 
 package xyz.xreatlabs.nexauth.paper;
 
+import java.security.KeyPair;
 import java.util.UUID;
 import xyz.xreatlabs.nexauth.paper.protocol.ClientPublicKey;
 
-public record EncryptionData(String username, byte[] token, ClientPublicKey publicKey, UUID uuid) {}
+/**
+ * A premium login waiting for the client's encryption response. {@code token} belongs to the RSA
+ * handshake before 26.4; {@code exchangeKeys} and {@code salt} to the key exchange from 26.4 on.
+ */
+public record EncryptionData(
+    String username,
+    UUID uuid,
+    ClientPublicKey publicKey,
+    byte[] token,
+    KeyPair exchangeKeys,
+    long salt) {}

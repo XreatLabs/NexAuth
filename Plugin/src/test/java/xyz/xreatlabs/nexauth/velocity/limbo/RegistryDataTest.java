@@ -9,11 +9,15 @@ package xyz.xreatlabs.nexauth.velocity.limbo;
 import static org.junit.jupiter.api.Assertions.*;
 
 import io.netty.buffer.ByteBuf;
+import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import java.io.IOException;
 import net.kyori.adventure.nbt.CompoundBinaryTag;
+import net.kyori.adventure.nbt.IntBinaryTag;
 import net.kyori.adventure.nbt.ListBinaryTag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class RegistryDataTest {
 
@@ -138,5 +142,52 @@ class RegistryDataTest {
 
     ListBinaryTag values = codec.getCompound("minecraft:dimension_type").getList("value");
     assertTrue(values.size() > 0, "dimension_type value list must be non-empty");
+  }
+
+  /** Protocols whose registry data was captured from the matching vanilla server. */
+  @ParameterizedTest
+  @ValueSource(ints = {773, 774, 775, 776, 777, 778, 779})
+  void capturedProtocolsCarryCompleteRegistriesAndTags(int protocol) throws IOException {
+    RegistryData data = RegistryData.get();
+    CompoundBinaryTag codec = data.codecConfigurationModern(protocol);
+
+    var dimensions = data.registryEntries(codec, "minecraft:dimension_type");
+    assertEquals(
+        "minecraft:the_end",
+        dimensions.get(data.dimensionId(protocol, JoinGameData.DIMENSION_NAME)).name());
+    for (String registry : codec.keySet()) {
+      for (var entry : data.registryEntries(codec, registry)) {
+        // The limbo ignores the client's known packs, so every entry must be sent in full.
+        assertNotNull(entry.element(), registry + " / " + entry.name());
+      }
+    }
+    assertTrue(data.tags(protocol).keySet().contains("minecraft:block"));
+  }
+
+  @Test
+  void newestProtocolHasItsOwnRegistryData() throws IOException {
+    RegistryData data = RegistryData.get();
+
+    // Fails when a packetevents bump adds a protocol nobody has captured registries for.
+    assertNotSame(
+        data.codecConfigurationModern(PacketRegistry.latestProtocol() - 1),
+        data.codecConfigurationModern(PacketRegistry.latestProtocol()));
+    assertEquals(779, PacketRegistry.latestProtocol());
+  }
+
+  @Test
+  void networkTagsAreWrittenNamelessForEveryType() {
+    ByteBuf buf = Unpooled.buffer();
+    try {
+      Buf.writeNetworkTag(buf, ListBinaryTag.from(java.util.List.of(IntBinaryTag.intBinaryTag(7))));
+      // list, of ints, one element, value 7
+      assertEquals("09030000000100000007", ByteBufUtil.hexDump(buf));
+
+      buf.clear();
+      Buf.writeNetworkTag(buf, CompoundBinaryTag.empty());
+      assertEquals("0a00", ByteBufUtil.hexDump(buf));
+    } finally {
+      buf.release();
+    }
   }
 }

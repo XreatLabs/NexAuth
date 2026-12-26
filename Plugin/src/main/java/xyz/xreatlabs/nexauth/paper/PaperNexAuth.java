@@ -23,6 +23,7 @@ import org.bstats.charts.CustomChart;
 import org.bstats.charts.SimplePie;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import xyz.xreatlabs.nexauth.api.Logger;
 import xyz.xreatlabs.nexauth.api.database.User;
@@ -125,6 +126,12 @@ public class PaperNexAuth extends AuthenticNexAuth<Player, World> {
     super.disable();
   }
 
+  private static boolean velocityForwardingEnabled() {
+    // Relative to the server root, which is the working directory on every Paper server.
+    return YamlConfiguration.loadConfiguration(new File("config/paper-global.yml"))
+        .getBoolean("proxies.velocity.enabled");
+  }
+
   @Override
   protected void enable() {
 
@@ -139,7 +146,7 @@ public class PaperNexAuth extends AuthenticNexAuth<Player, World> {
       return;
     }
 
-    if (Bukkit.spigot().getPaperConfig().getBoolean("settings.velocity-support.enabled")) {
+    if (velocityForwardingEnabled()) {
       getLogger().error("!!!This server is running under a proxy, NexAuth won't start!!!");
       getLogger()
           .error(

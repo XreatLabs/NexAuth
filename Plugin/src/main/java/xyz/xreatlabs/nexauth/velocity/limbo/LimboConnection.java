@@ -232,7 +232,7 @@ public final class LimboConnection extends SimpleChannelInboundHandler<ByteBuf> 
     write(
         ctx,
         PacketRegistry.Out.LOGIN_SUCCESS,
-        (buf, p) -> new PacketLoginSuccess(uuid, LIMBO_USERNAME).write(buf, p));
+        (buf, p) -> new PacketLoginSuccess(uuid, LIMBO_USERNAME, server.sessionId()).write(buf, p));
     server.add(this);
 
     if (protocol >= 764) {
@@ -434,7 +434,10 @@ public final class LimboConnection extends SimpleChannelInboundHandler<ByteBuf> 
       case 773 -> "1.21.9";
       case 774 -> "1.21.11";
       case 775 -> "26.1";
-      default -> "26.2";
+      case 776 -> "26.2";
+      case 777 -> "26.3";
+      case 778 -> "26.4";
+      default -> "26.4.1";
     };
   }
 }

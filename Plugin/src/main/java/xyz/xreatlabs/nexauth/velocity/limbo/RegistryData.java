@@ -11,7 +11,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Set;
+import java.util.TreeMap;
 import net.kyori.adventure.nbt.BinaryTag;
 import net.kyori.adventure.nbt.BinaryTagIO;
 import net.kyori.adventure.nbt.CompoundBinaryTag;
@@ -25,10 +28,31 @@ import net.kyori.adventure.nbt.ListBinaryTag;
  */
 public final class RegistryData {
 
-  /** A single registry entry: name plus optional element NBT. */
-  public record Entry(String name, CompoundBinaryTag element) {}
+  /**
+   * A single registry entry: name plus optional element NBT. The element is usually a compound, but
+   * some registries (26.3+) use other tag types such as lists.
+   */
+  public record Entry(String name, BinaryTag element) {}
+
+  /**
+   * Registry data and tags captured from the vanilla server of one exact version (see {@code
+   * tools/registry-capture}), keyed by that version's protocol.
+   */
+  private record Captured(CompoundBinaryTag codec, CompoundBinaryTag tags) {}
+
+  private static final Map<Integer, String> CAPTURED_VERSIONS =
+      Map.of(
+          773, "1_21_9",
+          774, "1_21_11",
+          775, "26_1_2",
+          776, "26_2",
+          777, "26_3",
+          778, "26_4",
+          779, "26_4_1");
 
   private static volatile RegistryData instance;
+
+  private final NavigableMap<Integer, Captured> captured = new TreeMap<>();
 
   private final CompoundBinaryTag codec1_16;
   private final CompoundBinaryTag codec1_16_2;
@@ -78,6 +102,14 @@ public final class RegistryData {
     tags1_21_5 = read("tags_1_21_5.nbt");
     tags1_21_6 = read("tags_1_21_6.nbt");
     tags1_21_7 = read("tags_1_21_7.nbt");
+
+    for (var version : CAPTURED_VERSIONS.entrySet()) {
+      captured.put(
+          version.getKey(),
+          new Captured(
+              read("codec_" + version.getValue() + ".nbt"),
+              read("tags_" + version.getValue() + ".nbt")));
+    }
   }
 
   /** Loads all resources once; safe to call repeatedly. */
@@ -104,6 +136,10 @@ public final class RegistryData {
 
   /** Configuration-state per-registry codec for protocols ≥766 (known-packs path). */
   public CompoundBinaryTag codecConfigurationModern(int protocol) {
+    var exact = captured.floorEntry(protocol);
+    if (exact != null) {
+      return exact.getValue().codec();
+    }
     if (protocol >= 772) {
       return codec1_21_7;
     }
@@ -127,6 +163,10 @@ public final class RegistryData {
 
   /** Update-tags NBT for protocols ≥766. */
   public CompoundBinaryTag tags(int protocol) {
+    var exact = captured.floorEntry(protocol);
+    if (exact != null) {
+      return exact.getValue().tags();
+    }
     if (protocol >= 772) {
       return tags1_21_7;
     }
@@ -189,21 +229,11 @@ public final class RegistryData {
 
   /**
    * Varint dimension id for JoinGame ≥766: index of the first {@code minecraft:dimension_type}
-   * entry whose name starts with the dimension name, from the id-source codec per the spec
-   * (≥771→1_21_6, ≥770→1_21_5, ≥769→1_21_4, else 1_21_2).
+   * entry whose name starts with the dimension name, in the same codec the client was configured
+   * with (below 768 the 1_21_2 ordering is used).
    */
   public int dimensionId(int protocol, String dimensionName) {
-    CompoundBinaryTag idSource;
-    if (protocol >= 771) {
-      idSource = codec1_21_6;
-    } else if (protocol >= 770) {
-      idSource = codec1_21_5;
-    } else if (protocol >= 769) {
-      idSource = codec1_21_4;
-    } else {
-      idSource = codec1_21_2;
-    }
-    return indexOfDimension(idSource, dimensionName);
+    return indexOfDimension(codecConfigurationModern(Math.max(protocol, 768)), dimensionName);
   }
 
   /**
@@ -215,7 +245,7 @@ public final class RegistryData {
     List<Entry> entries = new ArrayList<>(values.size());
     for (BinaryTag tag : values) {
       CompoundBinaryTag entryTag = (CompoundBinaryTag) tag;
-      entries.add(new Entry(entryTag.getString("name"), entryTag.getCompound("element", null)));
+      entries.add(new Entry(entryTag.getString("name"), entryTag.get("element")));
     }
     return entries;
   }

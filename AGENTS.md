@@ -4,7 +4,7 @@ This file is the project map for coding agents working in this repository. Follo
 
 ## Project Summary
 
-NexAuth is a Java 21 Minecraft authentication plugin. It builds one shaded `NexAuth.jar` from two Gradle modules:
+NexAuth is a Minecraft authentication plugin compiled to Java 21 bytecode with a JDK 25 toolchain. It builds one shaded `NexAuth.jar` from two Gradle modules:
 
 - `API/` exposes public API contracts used by integrations and tests.
 - `Plugin/` contains the runtime implementation for Velocity and Paper/Purpur.
@@ -55,15 +55,24 @@ The embedded limbo/protocol server lives in:
 
 This code handles protocol-level compatibility. Per-version packet ids resolve through the packetevents-api mapping tables via `PacketRegistry`, the single seam to swap if a packetevents bump breaks `PacketType.prepare()`.
 
+Packet ids are only part of a new Minecraft version. Also check:
+
+- Registry and tag data: `Plugin/src/main/resources/dimension/`, captured with `tools/registry-capture/capture.py` and mapped in `RegistryData`.
+- Packet layouts: field changes in login success, join game, and chunk/light data have broken clients before. Decode the limbo with the vanilla client's codecs using `tools/limbo-probe/`; the integration test's stub client cannot catch a wrong layout on its own.
+
+### Paper Premium Login
+
+Paper mode performs the online-mode handshake itself. Servers before 26.4 use the RSA handshake; 26.4+ uses the X25519 key exchange in `paper/protocol/KeyExchange`. Session checks go through the server's own session service so ViaVersion can translate them for clients on the other side of that change. `tools/premium-test/` runs both handshakes against a local fake session server.
+
 ## Build and Test Commands
 
-Use Java 21 for normal builds:
+Build with JDK 25. Output stays Java 21 compatible (`options.release = 21`):
 
 ```bash
-JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 ./gradlew :Plugin:test shadowJar
+JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :Plugin:test shadowJar
 ```
 
-Use Java 25 only for running latest Paper `26.1.x` servers in the local smoke environment.
+The Paper matrix needs both runtimes: Java 21 (`JAVA21=/path/to/java`) for Paper 1.x and Java 25 for 26.x.
 
 Run the optimized direct-Paper matrix:
 
@@ -118,7 +127,10 @@ Mineflayer smoke scripts live under `tools/test-env/bot/`.
 - Runtime third-party libraries are declared with Libby in `Plugin/build.gradle.kts`.
 - Keep platform-specific dependencies scoped to their platform.
 - Keep `net.kyori.option` relocated with Configurate. Without it, Paper can split Kyori option classes across classloaders.
-- PacketEvents is required by Paper packet listeners and inventory hiding.
+- PacketEvents is required by Paper packet listeners and inventory hiding. It is shaded, currently a 2.15.2 snapshot; move to the release once published.
+- PacketEvents is shaded with its own relocated Adventure (`packetEventsJar`), so it works on every server's Adventure version. Never pass a server `Component` into a PacketEvents API; serialize it first, as `LoginDisconnect` does.
+- Libby-downloaded Adventure jars stay pinned at 4.14.0. Server classes take precedence, and a newer jar adds classes that break older servers.
+- Libby cannot relocate class files newer than Java 24; the build fails if a downloaded jar contains one.
 - Velocity RedisBungee support should use the Velocity artifact, not Bungee platform APIs.
 
 ## Editing Rules
@@ -132,6 +144,6 @@ Mineflayer smoke scripts live under `tools/test-env/bot/`.
 
 ## Current Compatibility Notes
 
-- Paper-only matrix is green for boundary versions `1.20`, `1.20.2`, `1.20.4`, `1.20.6`, `1.21`, `1.21.3`, `1.21.4`, `1.21.5`, `1.21.6`, `1.21.8`, `1.21.10`, `1.21.11`, and `26.1.2`.
-- Mineflayer currently uses `1.21.11` when connecting through ViaBackwards to Paper `26.1.2`.
+- Paper-only matrix covers boundary versions `1.20`, `1.20.2`, `1.20.4`, `1.20.6`, `1.21`, `1.21.3`, `1.21.4`, `1.21.5`, `1.21.6`, `1.21.8`, `1.21.10`, `1.21.11`, `26.1.2`, `26.2`, `26.3`, and `26.4.1`.
+- Mineflayer's newest protocol is `26.1`; it reaches newer Paper through ViaBackwards. `tools/limbo-probe/` covers native 26.2+ clients against the limbo and Velocity.
 - NexAuth intentionally shuts down after first-time config generation; smoke harnesses account for this with a two-phase boot.

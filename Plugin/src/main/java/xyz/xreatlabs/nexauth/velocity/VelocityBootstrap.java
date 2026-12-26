@@ -30,7 +30,7 @@ import xyz.xreatlabs.nexauth.api.provider.NexAuthProvider;
 @Plugin(
     id = "nexauth",
     name = "NexAuth",
-    version = "@version@",
+    version = BuildConstants.VERSION,
     authors = "xreatlabs",
     dependencies = {
       @Dependency(id = "floodgate", optional = true),

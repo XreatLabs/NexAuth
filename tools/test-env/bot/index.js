@@ -6,7 +6,7 @@ const options = {
   port: Number(process.env.MC_PORT || 25565),
   username: process.env.MC_USERNAME || 'NexAuthBot',
   auth: 'offline',
-  version: process.env.MC_VERSION || '1.21.11',
+  version: process.env.MC_VERSION || '26.1',
   physicsEnabled: process.env.MC_PHYSICS === 'true',
 };
 

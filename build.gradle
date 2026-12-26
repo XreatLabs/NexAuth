@@ -1,12 +1,11 @@
 plugins {
-    id 'org.cadixdev.licenser' version '0.6.1'
-    id 'com.github.ben-manes.versions' version '0.52.0'
-    id 'com.github.spotbugs' version '6.1.7' apply false
-    id 'com.diffplug.spotless' version '7.0.2' apply false
-    id 'com.autonomousapps.dependency-analysis' version '2.1.4' apply false
+    id 'io.github.ben-manes.versions' version '0.67.0'
+    id 'com.github.spotbugs' version '6.5.15' apply false
+    id 'com.diffplug.spotless' version '8.12.0' apply false
+    id 'com.autonomousapps.dependency-analysis' version '3.21.0' apply false
 }
 
-defaultTasks 'updateLicenses', 'shadowJar'
+defaultTasks 'spotlessApply', 'shadowJar'
 
 version = '0.0.1-beta4'
 
@@ -14,8 +13,7 @@ subprojects {
     version = rootProject.version
     group = 'xyz.xreatlabs.nexauth'
 
-    apply plugin: 'org.cadixdev.licenser'
-    apply plugin: 'com.github.ben-manes.versions'
+    apply plugin: 'io.github.ben-manes.versions'
     apply plugin: 'com.github.spotbugs'
     apply plugin: 'com.diffplug.spotless'
     apply plugin: 'pmd'
@@ -30,19 +28,9 @@ subprojects {
         }
     }
 
-    license {
-        header = rootProject.file('HEADER.txt')
-        include '**/*.java'
-        newLine = true
-
-        matching("**/protocollib/EncryptionUtil.java") {
-            header = rootProject.file("licenses/FASTLOGIN_LICENSE")
-        }
-    }
-
     // --- SpotBugs: static analysis for bugs, dead code, and type issues ---
     spotbugs {
-        toolVersion = '4.9.3'
+        toolVersion = '4.10.5'
         effort = 'default'
         reportLevel = 'medium'
         excludeFilter = rootProject.file('config/spotbugs/exclude.xml')
@@ -51,7 +39,7 @@ subprojects {
 
     // --- PMD: complexity, naming, duplicate code, and tech debt tracking ---
     pmd {
-        toolVersion = '7.15.0'
+        toolVersion = '7.30.0'
         ruleSets = []
         ruleSetFiles = rootProject.files('config/pmd/ruleset.xml')
         ignoreFailures = true
@@ -61,11 +49,15 @@ subprojects {
     spotless {
         java {
             target('src/main/java/**/*.java', 'src/test/java/**/*.java')
-            googleJavaFormat('1.24.0')
+            googleJavaFormat('1.36.1')
                     .reflowLongStrings()
                     .formatJavadoc(true)
             trimTrailingWhitespace()
             endWithNewline()
+            // The FastLogin-derived file keeps its own attribution header.
+            licenseHeaderFile(rootProject.file('config/spotless/header.java'))
+                    .named('mpl')
+                    .onlyIfContentMatches('(?s)^(?!.*games647).*')
         }
     }
 

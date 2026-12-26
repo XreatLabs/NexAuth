@@ -193,15 +193,27 @@ public final class JoinGameData {
     buf.writeBoolean(false);
     Buf.writeVarInt(buf, registryData.dimensionId(protocol, DIMENSION_NAME));
     Buf.writeString(buf, DIMENSION_NAME);
-    buf.writeLong(0);
-    buf.writeByte(2);
-    buf.writeByte(-1);
-    buf.writeBoolean(false);
-    buf.writeBoolean(false);
-    buf.writeBoolean(false);
-    Buf.writeVarInt(buf, 0);
-    if (protocol >= 768) {
+    if (protocol < 778) {
+      buf.writeLong(0); // hashed seed, gone in 26.4
+    }
+    if (protocol >= 777) { // 26.3+: varints, previous gamemode offset by one with 0 for none
+      Buf.writeVarInt(buf, 2);
       Buf.writeVarInt(buf, 0);
+    } else {
+      buf.writeByte(2);
+      buf.writeByte(-1);
+    }
+    if (protocol < 778) {
+      buf.writeBoolean(false); // debug world, gone in 26.4
+    }
+    buf.writeBoolean(false); // flat
+    buf.writeBoolean(false); // last death location
+    Buf.writeVarInt(buf, 0); // portal cooldown
+    if (protocol >= 768) {
+      Buf.writeVarInt(buf, 0); // sea level
+    }
+    if (protocol >= 776) {
+      buf.writeBoolean(false); // 26.2+: online mode
     }
     buf.writeBoolean(false); // secure profile
   }

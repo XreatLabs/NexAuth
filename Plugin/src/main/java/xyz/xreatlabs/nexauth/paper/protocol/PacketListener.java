@@ -24,7 +24,8 @@ public class PacketListener extends PacketListenerAbstract {
   public void onPacketReceive(PacketReceiveEvent event) {
     if (event.isCancelled()) return;
     if (event.getPacketType() != PacketType.Login.Client.LOGIN_START
-        && event.getPacketType() != PacketType.Login.Client.ENCRYPTION_RESPONSE) return;
+        && event.getPacketType() != PacketType.Login.Client.ENCRYPTION_RESPONSE
+        && event.getPacketType() != PacketType.Login.Client.OPTIONS_APPLIED) return;
 
     delegate.onPacketReceive(event);
   }

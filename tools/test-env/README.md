@@ -37,7 +37,14 @@ tools/test-env/bin/paper-boundary.sh
 Override versions:
 
 ```bash
-VERSIONS="1.21.10 1.21.11 26.1.2" tools/test-env/bin/paper-boundary.sh
+VERSIONS="1.21.11 26.1.2 26.4.1" tools/test-env/bin/paper-boundary.sh
 ```
 
-The matrix only tests protocol/API boundary releases from `1.20` onward.
+The matrix only tests protocol/API boundary releases from `1.20` onward. Paper 1.x runs on Java 21 (override with `JAVA21=/path/to/java`), 26.x on Java 25 (`JAVA25`).
+
+## Protocol and Premium Checks
+
+The bot cannot speak protocols newer than 26.1 and always logs in offline. Two tools cover the gap; their usage is at the top of each script.
+
+- `tools/limbo-probe/probe.py` decodes the embedded limbo with the vanilla client's own codecs, alone or through Velocity.
+- `tools/premium-test/run.py` runs Paper premium logins against a local fake session server.

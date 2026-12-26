@@ -7,6 +7,7 @@ NexAuth began as a LibreLogin fork and now focuses on current Paper and Velocity
 ## Status
 
 ![Java 21+](https://img.shields.io/badge/Java-21%2B-blue?style=for-the-badge)
+![Minecraft 26.4.1](https://img.shields.io/badge/Minecraft-26.4.1-3c8527?style=for-the-badge)
 ![Platforms](https://img.shields.io/badge/Platforms-Paper%20%7C%20Velocity-0b7285?style=for-the-badge)
 ![License](https://img.shields.io/badge/License-MPL--2.0-2f9e44?style=for-the-badge)
 
@@ -32,9 +33,9 @@ NexAuth began as a LibreLogin fork and now focuses on current Paper and Velocity
 
 ## Requirements
 
-- Java 21 or newer for normal builds and current Paper/Velocity targets.
-- Java 25 for testing Paper `26.1.x` locally.
-- Paper/Purpur or Velocity.
+- Paper/Purpur 1.20 to 26.4.1, or Velocity (tested with 4.4.1). Clients up to 26.4.1.
+- Java 21 or newer to run the plugin. Paper 26.x and Velocity 4.x themselves require Java 25.
+- JDK 25 to build.
 - `online-mode=false` where NexAuth is installed.
 - Backend servers must not be exposed directly to the public internet in proxy deployments.
 
@@ -60,7 +61,7 @@ NexAuth began as a LibreLogin fork and now focuses on current Paper and Velocity
 Build and test:
 
 ```bash
-JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 ./gradlew :Plugin:test shadowJar
+JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :Plugin:test shadowJar
 ```
 
 Set up the preserved local test environment:

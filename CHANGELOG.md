@@ -6,7 +6,20 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0
 
 ## [Unreleased]
 
+### Added
+- Support for Minecraft **26.2**, **26.3**, **26.4** and **26.4.1**, and for **Velocity 4.4.1**.
+- Paper premium auto-login for the 26.4 key exchange that replaced the RSA login handshake.
+
+### Fixed
+- Velocity limbo: 26.2+ clients could not decode login success or join game, and 26.3+ clients could not decode chunk data.
+- Paper: kicking a player during premium login failed on 26.x servers.
+- Paper: the premium session check now uses the server's session service, so ViaVersion can translate it.
+- Paper: the Velocity forwarding guard reads `config/paper-global.yml` again. A server with Velocity forwarding enabled now refuses to start NexAuth, as intended; previously the check never triggered on modern Paper.
+- The build works on a clean checkout again (the Libby Gradle plugin it needed is no longer published).
+
 ### Changed
+- Building now requires JDK 25; the jar still targets Java 21.
+- Updated dependencies, Gradle 9.9.4, and PacketEvents to a 2.15.2 snapshot, which is now shaded into the jar with its own private copy of Adventure.
 - Rewrote the Velocity embedded limbo as a purpose-built version-dynamic implementation, replacing the vendored NanoLimbo tree.
 
 ## [0.0.1-beta4] - 2026-05-27

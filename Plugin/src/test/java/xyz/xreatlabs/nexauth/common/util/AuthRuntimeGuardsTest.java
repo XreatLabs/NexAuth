@@ -84,23 +84,23 @@ class AuthRuntimeGuardsTest {
                   case "getJoinDate", "getLastSeen" -> Timestamp.valueOf("2026-03-15 00:00:00");
                   case "isRegistered", "autoLoginEnabled" -> false;
                   case "getSecret",
-                          "getIp",
-                          "getLastServer",
-                          "getLastAuthentication",
-                          "getHashedPassword",
-                          "getPremiumUUID",
-                          "getEmail" ->
+                      "getIp",
+                      "getLastServer",
+                      "getLastAuthentication",
+                      "getHashedPassword",
+                      "getPremiumUUID",
+                      "getEmail" ->
                       null;
                   case "setSecret",
-                          "setIp",
-                          "setLastServer",
-                          "setLastAuthentication",
-                          "setJoinDate",
-                          "setLastSeen",
-                          "setHashedPassword",
-                          "setPremiumUUID",
-                          "setLastNickname",
-                          "setEmail" ->
+                      "setIp",
+                      "setLastServer",
+                      "setLastAuthentication",
+                      "setJoinDate",
+                      "setLastSeen",
+                      "setHashedPassword",
+                      "setPremiumUUID",
+                      "setLastNickname",
+                      "setEmail" ->
                       null;
                   default -> throw new UnsupportedOperationException(method.getName());
                 });

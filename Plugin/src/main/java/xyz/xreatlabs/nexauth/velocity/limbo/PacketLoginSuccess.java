@@ -14,10 +14,12 @@ public final class PacketLoginSuccess {
 
   private final UUID uuid;
   private final String username;
+  private final UUID sessionId;
 
-  public PacketLoginSuccess(UUID uuid, String username) {
+  public PacketLoginSuccess(UUID uuid, String username, UUID sessionId) {
     this.uuid = uuid;
     this.username = username;
+    this.sessionId = sessionId;
   }
 
   public void write(ByteBuf buf, int protocol) {
@@ -34,6 +36,12 @@ public final class PacketLoginSuccess {
     }
     if (protocol >= 766 && protocol < 768) { // 1.20.5-1.21.1
       buf.writeBoolean(true); // strict error handling
+    }
+    if (protocol >= 776) { // 26.2+
+      Buf.writeUuid(buf, sessionId);
+    }
+    if (protocol >= 778) { // 26.4+
+      buf.writeByte(0); // connection options: the limbo never compresses
     }
   }
 }
