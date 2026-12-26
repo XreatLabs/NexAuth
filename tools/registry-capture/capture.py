@@ -12,6 +12,8 @@ starts. Needs a JDK new enough for the newest requested version. Works from 1.21
 """
 
 import gzip
+import hashlib
+import http.client
 import io
 import json
 import os
@@ -44,9 +46,13 @@ def fetch_json(url):
 def download_server(version, directory):
     entry = next(v for v in fetch_json(MANIFEST)["versions"] if v["id"] == version)
     path = os.path.join(directory, f"server-{version}.jar")
-    url = fetch_json(entry["url"])["downloads"]["server"]["url"]
-    with urllib.request.urlopen(url, timeout=TIMEOUT) as response, open(path, "wb") as jar:
+    expected = fetch_json(entry["url"])["downloads"]["server"]
+    with urllib.request.urlopen(expected["url"], timeout=TIMEOUT) as response, open(path, "wb") as jar:
         shutil.copyfileobj(response, jar)
+    # A connection that closes early ends the copy without an error.
+    with open(path, "rb") as jar:
+        if hashlib.file_digest(jar, "sha1").hexdigest() != expected["sha1"]:
+            raise OSError("incomplete or corrupt server jar")
     return path
 
 
@@ -291,7 +297,7 @@ def run(version):
     with tempfile.TemporaryDirectory() as directory:
         try:
             jar = download_server(version, directory)
-        except OSError as error:
+        except (OSError, http.client.HTTPException) as error:
             sys.exit(f"{version}: download failed ({error}); run again to retry")
         with zipfile.ZipFile(jar) as archive:
             protocol = json.loads(archive.read("version.json"))["protocol_version"]
