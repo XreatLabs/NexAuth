@@ -6,7 +6,7 @@ know no data packs (so the server must send every registry entry in full), and w
 Plugin/src/main/resources/dimension/codec_<name>.nbt and tags_<name>.nbt.
 
 Running it accepts the Minecraft EULA (https://aka.ms/MinecraftEULA) for the throwaway servers it
-starts. Needs a JDK new enough for the newest requested version.
+starts. Needs a JDK new enough for the newest requested version. Works from 1.21.2 on.
 
     python3 -I tools/registry-capture/capture.py 26.4.1 [more versions...]
 """
@@ -15,6 +15,7 @@ import gzip
 import io
 import json
 import os
+import shutil
 import socket
 import struct
 import subprocess
@@ -25,20 +26,27 @@ import urllib.request
 import zipfile
 
 MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
+# Seconds a download may stall before it is given up.
+TIMEOUT = 60
+# 1.21.2. Earlier servers lack the packet report or use other packet names, and before 1.20.5
+# there is no known-packs exchange either.
+OLDEST_PROTOCOL = 768
 RESOURCES = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "../../Plugin/src/main/resources/dimension"
 )
 
 
 def fetch_json(url):
-    with urllib.request.urlopen(url) as response:
+    with urllib.request.urlopen(url, timeout=TIMEOUT) as response:
         return json.load(response)
 
 
 def download_server(version, directory):
     entry = next(v for v in fetch_json(MANIFEST)["versions"] if v["id"] == version)
     path = os.path.join(directory, f"server-{version}.jar")
-    urllib.request.urlretrieve(fetch_json(entry["url"])["downloads"]["server"]["url"], path)
+    url = fetch_json(entry["url"])["downloads"]["server"]["url"]
+    with urllib.request.urlopen(url, timeout=TIMEOUT) as response, open(path, "wb") as jar:
+        shutil.copyfileobj(response, jar)
     return path
 
 
@@ -191,7 +199,8 @@ def nbt_list(tag, payloads):
 
 
 def write_resource(path, root):
-    # A named root compound, gzipped; mtime=0 keeps regenerated files byte-identical.
+    # A named root compound, gzipped without a timestamp. Servers do not send entries in a stable
+    # order, so regenerated files can differ in bytes while holding the same data.
     with open(path, "wb") as out, gzip.GzipFile(fileobj=out, mode="wb", mtime=0, filename="") as gz:
         gz.write(named(10, "", root))
 
@@ -242,19 +251,16 @@ def free_port():
         return probe.getsockname()[1]
 
 
-def run(version):
-    with tempfile.TemporaryDirectory() as directory:
-        jar = download_server(version, directory)
-        ids = packet_ids(jar, directory)
+def start_server(jar, directory):
+    """Boots the server and returns its process and port once it accepts connections."""
+    log_path = os.path.join(directory, "server.log")
+    for _ in range(3):
         port = free_port()
-        with open(os.path.join(directory, "eula.txt"), "w") as eula:
-            eula.write("eula=true\n")
         with open(os.path.join(directory, "server.properties"), "w") as properties:
             properties.write(
                 f"server-ip=127.0.0.1\nserver-port={port}\nonline-mode=false\nwhite-list=false\n"
                 "network-compression-threshold=-1\nlevel-type=minecraft\\:flat\n"
             )
-        log_path = os.path.join(directory, "server.log")
         with open(log_path, "w") as log:
             server = subprocess.Popen(
                 ["java", "-jar", jar, "nogui"],
@@ -263,18 +269,39 @@ def run(version):
                 stdout=log,
                 stderr=subprocess.STDOUT,
             )
+        deadline = time.time() + 300
+        while True:
+            with open(log_path) as log:
+                output = log.read()
+            # The port was only free when it was picked; another process may have taken it since.
+            taken = "FAILED TO BIND TO PORT" in output
+            if "Done (" in output:
+                return server, port
+            if taken or server.poll() is not None or time.time() > deadline:
+                break
+            time.sleep(1)
+        server.kill()
+        server.wait()
+        if not taken:
+            break
+    raise RuntimeError(f"server did not start:\n{output[-3000:]}")
+
+
+def run(version):
+    with tempfile.TemporaryDirectory() as directory:
         try:
-            deadline = time.time() + 300
-            while True:
-                with open(log_path) as log:
-                    if "Done (" in log.read():
-                        break
-                if server.poll() is not None or time.time() > deadline:
-                    with open(log_path) as log:
-                        raise RuntimeError(f"{version} server did not start:\n{log.read()[-3000:]}")
-                time.sleep(1)
-            with zipfile.ZipFile(jar) as archive:
-                protocol = json.loads(archive.read("version.json"))["protocol_version"]
+            jar = download_server(version, directory)
+        except OSError as error:
+            sys.exit(f"{version}: download failed ({error}); run again to retry")
+        with zipfile.ZipFile(jar) as archive:
+            protocol = json.loads(archive.read("version.json"))["protocol_version"]
+        if protocol < OLDEST_PROTOCOL:
+            sys.exit(f"{version}: capture needs 1.21.2 or newer")
+        ids = packet_ids(jar, directory)
+        with open(os.path.join(directory, "eula.txt"), "w") as eula:
+            eula.write("eula=true\n")
+        server, port = start_server(jar, directory)
+        try:
             registries, tags = capture(port, protocol, ids)
         finally:
             server.terminate()

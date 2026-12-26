@@ -57,10 +57,31 @@ class KeyExchangeTest {
   }
 
   @Test
-  void findsTheSignedProtocolAmongTheCandidates() throws GeneralSecurityException {
-    assertTrue(
+  void derivesKeysFromTheSignedProtocolNotTheFirstCandidate() throws GeneralSecurityException {
+    var session =
         KeyExchange.accept(serverKeys(), SALT, CLIENT_PUBLIC, SIGNATURE, NAME, 779, PROTOCOL)
-            .isPresent());
+            .orElseThrow();
+
+    // The protocol is part of the key derivation, so these differ for any other candidate.
+    assertEquals(
+        "7d63e6e0dccbed43f8eef4e16c5f0777",
+        HEX.formatHex(session.serverToClientKey().getEncoded()));
+    assertEquals(
+        "be0ea5097218e55044d7d4a35e6e3314",
+        HEX.formatHex(session.clientToServerKey().getEncoded()));
+  }
+
+  @Test
+  void acceptsAClientProtocolOnEitherSideOfTheServers() throws GeneralSecurityException {
+    // A translator lets in clients both older and newer than the server.
+    for (int server : new int[] {PROTOCOL - 1, PROTOCOL, PROTOCOL + 1}) {
+      var candidates = KeyExchange.signedProtocols(server);
+
+      assertTrue(
+          KeyExchange.accept(serverKeys(), SALT, CLIENT_PUBLIC, SIGNATURE, NAME, candidates)
+              .isPresent(),
+          "server protocol " + server);
+    }
   }
 
   @Test

@@ -22,6 +22,7 @@ import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
 import java.util.Optional;
 import java.util.Random;
+import java.util.stream.IntStream;
 import javax.crypto.KeyAgreement;
 import javax.crypto.Mac;
 import javax.crypto.SecretKey;
@@ -51,6 +52,12 @@ public final class KeyExchange {
   private static final byte SEPARATOR = '+';
   private static final String HMAC = "HmacSHA256";
 
+  /** 26.4, the first release with this exchange. */
+  private static final int FIRST_PROTOCOL = 778;
+
+  /** How many releases past the server a client let in by a translator may be. */
+  private static final int NEWER_PROTOCOLS = 32;
+
   /**
    * Result of an accepted exchange.
    *
@@ -77,6 +84,22 @@ public final class KeyExchange {
   }
 
   /**
+   * Protocol numbers the client may have signed, likeliest first.
+   *
+   * <p>That is the server's own for a vanilla client, and when ViaVersion answers for a client
+   * older than 26.4. A client with the exchange built in signs its own, even if a translator sits
+   * in between, and ViaVersion rewrites the handshake so the server never sees that number. All
+   * that could be it are tried: only the holder of the shared secret can sign any of them.
+   */
+  public static int[] signedProtocols(int serverProtocol) {
+    return IntStream.concat(
+            IntStream.of(serverProtocol),
+            IntStream.rangeClosed(FIRST_PROTOCOL, serverProtocol + NEWER_PROTOCOLS)
+                .filter(protocol -> protocol != serverProtocol))
+        .toArray();
+  }
+
+  /**
    * Checks the client's answer and derives the connection keys.
    *
    * @param serverKeys the key pair whose public half was sent to the client
@@ -84,8 +107,8 @@ public final class KeyExchange {
    * @param clientKey the client's X.509 encoded public key
    * @param signature the client's HMAC over the exchange
    * @param clientName the username from the login start packet
-   * @param protocolVersions protocol numbers the client may have signed, tried in order; more than
-   *     one only when a protocol translator sits between client and server
+   * @param protocolVersions protocol numbers the client may have signed, tried in order; see {@link
+   *     #signedProtocols}
    * @return empty when the signature matches none of them
    * @throws GeneralSecurityException when the client key is not a valid X25519 key
    */

@@ -114,7 +114,8 @@ for version in "${versions[@]}"; do
   echo "=== Paper $version / bot $bver ==="
 
   if [[ ! -s "$jar" ]]; then
-    curl -fL "$(paper_url "$version")" -o "$jar"
+    curl -fL "$(paper_url "$version")" -o "$jar.part"
+    mv "$jar.part" "$jar"
   fi
 
   rm -rf "$server_dir"

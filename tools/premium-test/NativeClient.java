@@ -12,7 +12,7 @@ import net.minecraft.util.crypto.*;
 /**
  * A 26.4 premium login performed with Mojang's own client-side key exchange.
  *
- * <p>args: serverPort sessionPort name [nojoin|badsig]
+ * <p>args: serverPort sessionPort name [ok|nojoin|badsig [protocol]]
  */
 public class NativeClient {
   static InputStream in;
@@ -23,12 +23,13 @@ public class NativeClient {
     int port = Integer.parseInt(args[0]);
     String sessions = "http://127.0.0.1:" + args[1];
     String name = args[2], mode = args.length > 3 ? args[3] : "ok";
+    int protocol = args.length > 4 ? Integer.parseInt(args[4]) : 779;
     var socket = new Socket("127.0.0.1", port);
     socket.setSoTimeout(15000);
     in = socket.getInputStream();
     out = socket.getOutputStream();
     var b = new Body();
-    b.varInt(779);
+    b.varInt(protocol);
     b.string("localhost");
     b.d.writeShort(port);
     b.varInt(2);
@@ -47,7 +48,7 @@ public class NativeClient {
     boolean auth = p.d.readBoolean();
     System.out.println("KEY serverId=" + serverId + " authenticate=" + auth);
     var pub = KeyFactory.getInstance("XDH").generatePublic(new X509EncodedKeySpec(serverKey));
-    var exchange = SessionKeyExchange.createClientSide(name, 779, salt, auth);
+    var exchange = SessionKeyExchange.createClientSide(name, protocol, salt, auth);
     var keys = exchange.createSessionKeys(new PublicPeerInfo(pub, serverId));
     if (!mode.equals("nojoin")) {
       var json =

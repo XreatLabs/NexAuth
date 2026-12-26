@@ -9,7 +9,7 @@ ViaBackwards; on an older server, a client of the same version doing the RSA han
     python3 -I tools/premium-test/run.py
     python3 -I tools/premium-test/run.py 1.21.11
 
-Servers before 26.x run on $JAVA21. Those before 1.20.6 are not supported here: their session service
+26.x servers run on $JAVA25 and older ones on $JAVA21, as in paper-boundary.sh. Those before 1.20.6 are not supported here: their session service
 cannot be reached by name, so NexAuth asks Mojang directly and the fake is never consulted.
 """
 
@@ -103,11 +103,13 @@ def main():
     if not os.path.isdir(os.path.join(SERVER, "plugins/NexAuth")):
         sys.exit(__doc__)
     out = tempfile.mkdtemp()
+    newest = VERSION.startswith("26.")
+    runtime, default = ("JAVA25", "25") if newest else ("JAVA21", "21")
+    java = os.environ.get(runtime, f"/usr/lib/jvm/java-{default}-openjdk-amd64/bin/java")
     legacy = ["node", os.path.join(HERE, "legacy-client.mjs")]
     sessions, unrelated = session_server(), session_server()
     # Names Mojang does not know, so only the database marks them as premium.
     suffix = str(int(time.time()))[-7:]
-    newest = VERSION.startswith("26.")
     client_version = ["26.1" if newest else VERSION]
     scenarios = [
         ("older client login", legacy, sessions, "Nxl" + suffix, client_version, "RESULT OK"),
@@ -118,16 +120,18 @@ def main():
         jars += glob.glob(os.path.join(SERVER, "libraries/**/*.jar"), recursive=True)
         classpath = os.pathsep.join(jars)
         source = os.path.join(HERE, "NativeClient.java")
-        subprocess.run(["javac", "-d", out, "-cp", classpath, source], check=True)
-        native = ["java", "-cp", os.pathsep.join([out, classpath]), "NativeClient"]
+        javac = os.path.join(os.path.dirname(java), "javac")
+        subprocess.run([javac, "-d", out, "-cp", classpath, source], check=True)
+        native = [java, "-cp", os.pathsep.join([out, classpath]), "NativeClient"]
         scenarios += [
             ("26.4 login", native, sessions, "Nxn" + suffix, [], "RESULT OK"),
+            # One patch behind the server: ViaBackwards lets it in, and it signs its own protocol.
+            ("26.4.0 client login", native, sessions, "Nxp" + suffix, ["ok", "778"], "RESULT OK"),
             ("26.4 no session", native, sessions, "Nxj" + suffix, ["nojoin"], '"Invalid session"'),
             ("26.4 bad signature", native, sessions, "Nxs" + suffix, ["badsig"], "key exchange"),
         ]
 
     base = f"http://127.0.0.1:{sessions}"
-    java = "java" if newest else os.environ.get("JAVA21", "/usr/lib/jvm/java-21-openjdk-amd64/bin/java")
     # Old authlib takes one property per service, new authlib a discovery URL.
     redirect = [f"-Dminecraft.api.discovery.host={base}/discovery"]
     if not newest:

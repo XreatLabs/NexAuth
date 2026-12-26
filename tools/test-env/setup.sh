@@ -20,7 +20,9 @@ download_if_missing() {
   local url="$1" dest="$2"
   if [[ ! -s "$dest" ]]; then
     echo "Downloading $url"
-    curl -fL "$url" -o "$dest"
+    # Only a finished download gets the real name, so a failed one is fetched again next time.
+    curl -fL "$url" -o "$dest.part"
+    mv "$dest.part" "$dest"
   fi
 }
 
@@ -29,11 +31,13 @@ velocity_url="$(fill_url velocity "$VELOCITY_VERSION")"
 # Cached under the version's own name, so changing a version really replaces the server jar.
 download_if_missing "$paper_url" "$RUN_DIR/cache/paper-$PAPER_VERSION.jar"
 download_if_missing "$velocity_url" "$RUN_DIR/cache/velocity-$VELOCITY_VERSION.jar"
+download_if_missing "https://github.com/ViaVersion/ViaVersion/releases/download/$VIA_VERSION/ViaVersion-$VIA_VERSION.jar" "$RUN_DIR/cache/ViaVersion-$VIA_VERSION.jar"
+download_if_missing "https://github.com/ViaVersion/ViaBackwards/releases/download/$VIA_VERSION/ViaBackwards-$VIA_VERSION.jar" "$RUN_DIR/cache/ViaBackwards-$VIA_VERSION.jar"
+# Everything is downloaded by now, so a failure above leaves the previous environment as it was.
 cp "$RUN_DIR/cache/paper-$PAPER_VERSION.jar" "$RUN_DIR/paper/server.jar"
 cp "$RUN_DIR/cache/velocity-$VELOCITY_VERSION.jar" "$RUN_DIR/velocity/server.jar"
 rm -f "$RUN_DIR"/paper/plugins/Via{Version,Backwards}-*.jar
-download_if_missing "https://github.com/ViaVersion/ViaVersion/releases/download/$VIA_VERSION/ViaVersion-$VIA_VERSION.jar" "$RUN_DIR/paper/plugins/ViaVersion-$VIA_VERSION.jar"
-download_if_missing "https://github.com/ViaVersion/ViaBackwards/releases/download/$VIA_VERSION/ViaBackwards-$VIA_VERSION.jar" "$RUN_DIR/paper/plugins/ViaBackwards-$VIA_VERSION.jar"
+cp "$RUN_DIR/cache/ViaVersion-$VIA_VERSION.jar" "$RUN_DIR/cache/ViaBackwards-$VIA_VERSION.jar" "$RUN_DIR/paper/plugins/"
 
 (cd "$REPO_ROOT" && JAVA_HOME="$JAVA_HOME_BUILD" ./gradlew shadowJar)
 cp "$REPO_ROOT/Plugin/build/libs/NexAuth.jar" "$RUN_DIR/velocity/plugins/NexAuth.jar"

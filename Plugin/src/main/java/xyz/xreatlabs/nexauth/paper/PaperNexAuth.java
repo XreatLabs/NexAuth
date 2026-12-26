@@ -127,9 +127,18 @@ public class PaperNexAuth extends AuthenticNexAuth<Player, World> {
   }
 
   private static boolean velocityForwardingEnabled() {
-    // Relative to the server root, which is the working directory on every Paper server.
-    return YamlConfiguration.loadConfiguration(new File("config/paper-global.yml"))
-        .getBoolean("proxies.velocity.enabled");
+    try {
+      // The setting the server is running with, wherever --paper-settings-directory put the file.
+      var type = Class.forName("io.papermc.paper.configuration.GlobalConfiguration");
+      var config = type.getMethod("get").invoke(null);
+      var proxies = config.getClass().getField("proxies").get(config);
+      var velocity = proxies.getClass().getField("velocity").get(proxies);
+      return velocity.getClass().getField("enabled").getBoolean(velocity);
+    } catch (ReflectiveOperationException e) {
+      // These are server internals. Should they move, read the file from its default location.
+      return YamlConfiguration.loadConfiguration(new File("config/paper-global.yml"))
+          .getBoolean("proxies.velocity.enabled");
+    }
   }
 
   @Override

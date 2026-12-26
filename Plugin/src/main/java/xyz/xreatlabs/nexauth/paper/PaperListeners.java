@@ -331,7 +331,7 @@ public class PaperListeners extends AuthenticListeners<PaperNexAuth, Player, Wor
                 packet.getClientKeyBytes(),
                 packet.getSignature(),
                 data.username(),
-                signedProtocols(user));
+                KeyExchange.signedProtocols(getServerVersion().getProtocolVersion()));
       } catch (GeneralSecurityException | RuntimeException e) {
         kickPlayer("Invalid key exchange", user);
         return;
@@ -491,17 +491,6 @@ public class PaperListeners extends AuthenticListeners<PaperNexAuth, Player, Wor
 
   private static boolean usesKeyExchange() {
     return getServerVersion().isNewerThanOrEquals(ServerVersion.V_26_4);
-  }
-
-  /**
-   * Protocol numbers the client may have signed. That is the server's own, also when ViaVersion
-   * answers for an older client; a newer patch release behind a translator would sign its own.
-   */
-  private static int[] signedProtocols(
-      com.github.retrooper.packetevents.protocol.player.User user) {
-    int server = getServerVersion().getProtocolVersion();
-    int client = user.getClientVersion().getProtocolVersion();
-    return client > server ? new int[] {server, client} : new int[] {server};
   }
 
   /**
