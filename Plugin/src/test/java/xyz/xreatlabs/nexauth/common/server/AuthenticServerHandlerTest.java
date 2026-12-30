@@ -9,6 +9,7 @@ package xyz.xreatlabs.nexauth.common.server;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.nio.file.Path;
+import java.sql.Timestamp;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
@@ -41,6 +42,42 @@ class AuthenticServerHandlerTest {
 
   private String lobby() {
     return handler.chooseLobbyServer(null, player, true, false);
+  }
+
+  @Test
+  void rememberingALobbyStillAllowsExtensionsToOverrideIt() throws Exception {
+    plugin = TestNexAuth.start(folder, "remember-last-server=true", "ping-servers=false");
+    handler = new AuthenticServerHandler<>(plugin);
+    var now = new Timestamp(System.currentTimeMillis());
+    var user =
+        plugin.createUser(
+            player.uuid, null, null, player.name, now, now, null, player.ip, null, "old", null);
+    assertEquals("old", handler.chooseLobbyServer(user, player, true));
+    plugin
+        .getEventProvider()
+        .subscribe(plugin.getEventTypes().lobbyServerChoose, e -> e.setServer("vip"));
+    assertEquals("vip", handler.chooseLobbyServer(user, player, true));
+  }
+
+  @Test
+  void externalListenersCanOverrideOrCancelSelection() throws Exception {
+    start(false);
+    var events = plugin.getEventProvider();
+    var types = plugin.getEventTypes();
+    events.subscribe(types.limboServerChoose, event -> event.setServer("custom"));
+    assertEquals("custom", handler.chooseLimboServer(null, player));
+    events.subscribe(
+        types.lobbyServerChoose,
+        event -> {
+          throw new IllegalStateException("Broken extension");
+        });
+    events.subscribe(types.lobbyServerChoose, event -> event.setServer("vip"));
+    assertEquals("vip", lobby());
+    var cancel = events.subscribe(types.lobbyServerChoose, event -> event.setCancelled(true));
+    assertThrows(
+        xyz.xreatlabs.nexauth.api.event.exception.EventCancelledException.class, this::lobby);
+    events.unsubscribe(cancel);
+    assertEquals("vip", lobby());
   }
 
   @Test

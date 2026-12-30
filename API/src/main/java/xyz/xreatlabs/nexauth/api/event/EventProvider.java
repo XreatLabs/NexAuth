@@ -9,7 +9,9 @@ package xyz.xreatlabs.nexauth.api.event;
 import java.util.function.Consumer;
 
 /**
- * This interface manages events.
+ * Listeners run synchronously on the thread that fires the event. Login and command events may run
+ * on worker threads. Schedule platform operations on the appropriate server thread and unsubscribe
+ * listeners when your plugin stops.
  *
  * @param <P> The player type
  * @param <S> The server type

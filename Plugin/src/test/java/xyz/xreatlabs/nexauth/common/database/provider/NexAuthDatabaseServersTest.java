@@ -148,6 +148,16 @@ class NexAuthDatabaseServersTest {
     assertNull(database.getByName("Steve"));
     assertNull(database.getByName("alex").getHashedPassword());
 
+    var newer = Timestamp.valueOf(user.getLastSeen().toLocalDateTime().plusHours(1));
+    database.updateLastSeen(user.getUuid(), newer);
+    database.updateLastSeen(user.getUuid(), user.getLastSeen());
+    database.updateLastServer(user.getUuid(), "second");
+    var current = database.getByUUID(user.getUuid());
+    assertEquals(newer, current.getLastSeen());
+    assertEquals("second", current.getLastServer());
+    assertEquals(user.getHashedPassword(), current.getHashedPassword());
+    assertEquals(user.getLastNickname(), current.getLastNickname());
+
     database.deleteUser(user);
     assertNull(database.getByUUID(user.getUuid()));
   }

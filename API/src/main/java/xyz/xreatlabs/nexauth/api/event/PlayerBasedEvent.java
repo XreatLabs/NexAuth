@@ -14,6 +14,8 @@ import xyz.xreatlabs.nexauth.api.database.User;
 /**
  * An abstract event for events, that include player info
  *
+ * @param <P> The platform player type
+ * @param <S> The platform server or world type
  * @author kyngs
  */
 public interface PlayerBasedEvent<P, S> extends Event<P, S> {
@@ -21,7 +23,7 @@ public interface PlayerBasedEvent<P, S> extends Event<P, S> {
   /**
    * Gets the player's UUID
    *
-   * @return the player's uuid
+   * @return the live player's UUID, or the account UUID for an offline change
    */
   UUID getUUID();
 

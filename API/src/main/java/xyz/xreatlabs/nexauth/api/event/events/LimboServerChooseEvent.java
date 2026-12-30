@@ -11,6 +11,8 @@ import xyz.xreatlabs.nexauth.api.event.ServerChooseEvent;
 /**
  * Allows you to determine to which limbo player should be sent.
  *
+ * @param <P> The platform player type
+ * @param <S> The platform server or world type
  * @author kyngs
  * @see ServerChooseEvent#setServer
  */

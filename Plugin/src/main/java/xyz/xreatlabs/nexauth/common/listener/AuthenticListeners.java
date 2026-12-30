@@ -48,7 +48,10 @@ public class AuthenticListeners<Plugin extends AuthenticNexAuth<P, S>, P, S> {
   }
 
   protected void onPostLogin(P player, @Nullable User user) {
-    if (plugin.fromFloodgate(platformHandle.getUUIDForPlayer(player))) return;
+    if (plugin.fromFloodgate(platformHandle.getUUIDForPlayer(player))) {
+      plugin.getAuthorizationProvider().acceptVerifiedPlayer(player);
+      return;
+    }
 
     // Until proven otherwise nobody is logged in, not even when something below goes wrong.
     plugin.getAuthorizationProvider().hold(player);
@@ -81,7 +84,7 @@ public class AuthenticListeners<Plugin extends AuthenticNexAuth<P, S>, P, S> {
 
   private void authenticate(P player, User user) {
     if (user.autoLoginEnabled()) {
-      plugin.getAuthorizationProvider().stopTracking(player);
+      plugin.getAuthorizationProvider().acceptVerifiedPlayer(player);
       var audience = plugin.getPlatformHandle().getAudienceForPlayer(player);
       PremiumAutoLoginFeedback.notify(
           audience,
@@ -100,7 +103,7 @@ public class AuthenticListeners<Plugin extends AuthenticNexAuth<P, S>, P, S> {
               new AuthenticAuthenticatedEvent<>(
                   user, player, plugin, AuthenticatedEvent.AuthenticationReason.PREMIUM));
     } else if (hasSession(user, platformHandle.getIP(player))) {
-      plugin.getAuthorizationProvider().stopTracking(player);
+      plugin.getAuthorizationProvider().acceptVerifiedPlayer(player);
       plugin.delay(
           () ->
               plugin
@@ -118,9 +121,9 @@ public class AuthenticListeners<Plugin extends AuthenticNexAuth<P, S>, P, S> {
       plugin.getAuthorizationProvider().startTracking(user, player);
     }
 
-    user.setLastSeen(Timestamp.valueOf(LocalDateTime.now()));
-
-    plugin.delay(() -> plugin.getDatabaseProvider().updateUser(user), 0);
+    var seen = Timestamp.valueOf(LocalDateTime.now());
+    var uuid = user.getUuid();
+    plugin.delay(() -> plugin.getDatabaseProvider().updateLastSeen(uuid, seen), 0);
   }
 
   /** Whether the player logged in recently enough, from the same address, to skip it this time. */
@@ -129,12 +132,14 @@ public class AuthenticListeners<Plugin extends AuthenticNexAuth<P, S>, P, S> {
     if (lastAuthentication == null || ip == null || !ip.equals(user.getIp())) return false;
 
     long seconds = plugin.getConfiguration().get(ConfigurationKeys.SESSION_TIMEOUT);
-    return lastAuthentication.toLocalDateTime().plusSeconds(seconds).isAfter(LocalDateTime.now());
+    if (seconds <= 0) return false;
+    var age = Duration.between(lastAuthentication.toInstant(), java.time.Instant.now());
+    return !age.isNegative() && age.getSeconds() < seconds;
   }
 
   protected void onPlayerDisconnect(P player) {
-    plugin.onExit(player);
     plugin.getAuthorizationProvider().onExit(player);
+    plugin.onExit(player);
   }
 
   protected PreLoginResult onPreLogin(String username, InetAddress address) {

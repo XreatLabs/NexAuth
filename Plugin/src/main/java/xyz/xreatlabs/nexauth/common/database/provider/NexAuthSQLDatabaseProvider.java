@@ -10,6 +10,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -212,6 +213,28 @@ public abstract class NexAuthSQLDatabaseProvider
     ps.setTimestamp(11, user.getLastAuthentication());
     ps.setString(12, user.getLastServer());
     ps.setString(13, user.getEmail());
+  }
+
+  @Override
+  public void updateLastSeen(UUID uuid, Timestamp time) {
+    update(
+        "UPDATE librepremium_data SET last_seen=? WHERE uuid=? AND (last_seen IS NULL OR"
+            + " last_seen<?)",
+        ps -> {
+          ps.setTimestamp(1, time);
+          ps.setString(2, uuid.toString());
+          ps.setTimestamp(3, time);
+        });
+  }
+
+  @Override
+  public void updateLastServer(UUID uuid, String server) {
+    update(
+        "UPDATE librepremium_data SET last_server=? WHERE uuid=?",
+        ps -> {
+          ps.setString(1, server);
+          ps.setString(2, uuid.toString());
+        });
   }
 
   @Override

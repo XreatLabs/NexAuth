@@ -35,12 +35,9 @@ public class FastLoginSQLMigrateReadProvider extends SQLMigrateReadProvider {
 
   @Override
   public Collection<User> getAllUsers() {
-    return connector.runQuery(
-        connection -> {
-          var ps = connection.prepareStatement("SELECT * FROM `%s`".formatted(tableName));
-
-          var rs = ps.executeQuery();
-
+    return readRows(
+        "SELECT * FROM `%s`".formatted(tableName),
+        rs -> {
           Multimap<UUID, String> premiumUsers = HashMultimap.create();
 
           while (rs.next()) {
@@ -126,12 +123,13 @@ public class FastLoginSQLMigrateReadProvider extends SQLMigrateReadProvider {
               String finalName = name;
               sqlMain.runQuery(
                   connection2 -> {
-                    var ps2 =
+                    try (var ps2 =
                         connection2.prepareStatement(
-                            "UPDATE librepremium_data SET premium_uuid=? WHERE last_nickname=?");
-                    ps2.setString(1, premiumUUID.toString());
-                    ps2.setString(2, finalName);
-                    ps2.executeUpdate();
+                            "UPDATE librepremium_data SET premium_uuid=? WHERE last_nickname=?")) {
+                      ps2.setString(1, premiumUUID.toString());
+                      ps2.setString(2, finalName);
+                      ps2.executeUpdate();
+                    }
                   });
             }
           }

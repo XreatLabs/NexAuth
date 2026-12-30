@@ -145,6 +145,14 @@ public class AuthenticServerHandler<P, S> implements ServerHandler<P, S> {
 
   public S chooseLobbyServerInternal(
       @Nullable User user, P player, boolean remember, Boolean fallback) {
+    var event = new AuthenticLobbyServerChooseEvent<>(user, player, plugin, fallback);
+
+    plugin.getEventProvider().fire(plugin.getEventTypes().lobbyServerChoose, event);
+
+    if (event.isCancelled()) throw new EventCancelledException();
+
+    if (event.getServer() != null) return event.getServer();
+
     if (user != null && remember && plugin.getConfiguration().get(REMEMBER_LAST_SERVER)) {
       var last = user.getLastServer();
 
@@ -153,14 +161,6 @@ public class AuthenticServerHandler<P, S> implements ServerHandler<P, S> {
         if (server != null && isAvailable(server)) return server;
       }
     }
-
-    var event = new AuthenticLobbyServerChooseEvent<>(user, player, plugin, fallback);
-
-    plugin.getEventProvider().fire(plugin.getEventTypes().lobbyServerChoose, event);
-
-    if (event.isCancelled()) throw new EventCancelledException();
-
-    if (event.getServer() != null) return event.getServer();
 
     var virtual = plugin.getPlatformHandle().getPlayersVirtualHost(player);
 

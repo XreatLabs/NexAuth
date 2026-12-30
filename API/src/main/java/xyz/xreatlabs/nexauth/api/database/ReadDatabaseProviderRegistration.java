@@ -35,6 +35,6 @@ public record ReadDatabaseProviderRegistration<
    * @throws E if an error occurs during the creation process
    */
   public R create(DatabaseConnector<?, ?> connector) throws E {
-    return factory.apply((C) connector);
+    return factory.apply(databaseConnector == null ? null : databaseConnector.cast(connector));
   }
 }

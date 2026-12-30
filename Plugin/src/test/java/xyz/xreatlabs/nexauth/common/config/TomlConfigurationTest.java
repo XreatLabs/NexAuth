@@ -253,6 +253,8 @@ class TomlConfigurationTest {
         "revision=200",
         "session-timeout=2.5",
         "limbo=[1]",
+        "limbo-port-range='30000-29999'",
+        "limbo-max-players=-1",
         "limbo=['same']\nlobby.root=['same']",
         "lobby.root='lobby'",
         "database.properties.mysql.port=70000",

@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import xyz.xreatlabs.nexauth.api.Logger;
 import xyz.xreatlabs.nexauth.api.integration.LimboIntegration;
+import xyz.xreatlabs.nexauth.common.config.PortRange;
 import xyz.xreatlabs.nexauth.velocity.limbo.Forwarding;
 import xyz.xreatlabs.nexauth.velocity.limbo.LimboServer;
 import xyz.xreatlabs.nexauth.velocity.limbo.LimboSettings;
@@ -121,33 +122,6 @@ public class LimboIntegrationVelocity implements LimboIntegration<RegisteredServ
     if (transport != null) {
       transport.close();
       transport = null;
-    }
-  }
-
-  /** Ports the limbo may use, both ends included. */
-  record PortRange(int first, int last) {
-
-    PortRange {
-      if (first < 1 || last > 65535 || first > last) {
-        throw new IllegalArgumentException("Invalid limbo-port-range %d-%d".formatted(first, last));
-      }
-    }
-
-    /** Parses {@code 30000-40000}, or a single port. */
-    static PortRange parse(String range) {
-      String[] split = range.split("-", 2);
-      try {
-        int first = Integer.parseInt(split[0].trim());
-        return new PortRange(first, split.length == 1 ? first : Integer.parseInt(split[1].trim()));
-      } catch (NumberFormatException e) {
-        throw new IllegalArgumentException(
-            "Invalid limbo-port-range '%s', expected for example 30000-40000".formatted(range), e);
-      }
-    }
-
-    @Override
-    public String toString() {
-      return first + "-" + last;
     }
   }
 }

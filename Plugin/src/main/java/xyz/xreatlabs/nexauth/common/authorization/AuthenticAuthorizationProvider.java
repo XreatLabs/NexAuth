@@ -11,12 +11,12 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.title.Title;
@@ -32,7 +32,17 @@ import xyz.xreatlabs.nexauth.common.event.events.AuthenticAuthenticatedEvent;
 public class AuthenticAuthorizationProvider<P, S> extends AuthenticHandler<P, S>
     implements AuthorizationProvider<P> {
 
-  private final Map<P, Boolean> unAuthorized;
+  private sealed interface Session {}
+
+  private enum State implements Session {
+    SAVING,
+    AUTHORIZED
+  }
+
+  private record Waiting(UUID account, boolean registered) implements Session {}
+
+  // Platform players can compare equal across reconnects. Weak keys use connection identity.
+  private final Map<P, Session> sessions;
   private final Map<P, String> awaiting2FA;
   private final Cache<UUID, EmailVerifyData> emailConfirmCache;
   private final Cache<UUID, String> passwordResetCache;
@@ -40,8 +50,8 @@ public class AuthenticAuthorizationProvider<P, S> extends AuthenticHandler<P, S>
 
   public AuthenticAuthorizationProvider(AuthenticNexAuth<P, S> plugin) {
     super(plugin);
-    unAuthorized = new ConcurrentHashMap<>();
-    awaiting2FA = new ConcurrentHashMap<>();
+    sessions = Caffeine.newBuilder().weakKeys().<P, Session>build().asMap();
+    awaiting2FA = Caffeine.newBuilder().weakKeys().<P, String>build().asMap();
 
     var millis =
         plugin.getConfiguration().get(ConfigurationKeys.MILLISECONDS_TO_REFRESH_NOTIFICATION);
@@ -77,7 +87,7 @@ public class AuthenticAuthorizationProvider<P, S> extends AuthenticHandler<P, S>
   }
 
   public void onExit(P player) {
-    stopTracking(player);
+    sessions.remove(player);
     awaiting2FA.remove(player);
     var uuid = platformHandle.getUUIDForPlayer(player);
     emailConfirmCache.invalidate(uuid);
@@ -87,7 +97,7 @@ public class AuthenticAuthorizationProvider<P, S> extends AuthenticHandler<P, S>
 
   @Override
   public boolean isAuthorized(P player) {
-    return !unAuthorized.containsKey(player);
+    return sessions.get(player) == State.AUTHORIZED;
   }
 
   @Override
@@ -97,20 +107,26 @@ public class AuthenticAuthorizationProvider<P, S> extends AuthenticHandler<P, S>
 
   @Override
   public void authorize(User user, P player, AuthenticatedEvent.AuthenticationReason reason) {
-    // Removing first makes sure that only one of several commands sent at once gets through.
-    var registered = unAuthorized.remove(player);
-    if (registered == null) {
-      throw new IllegalStateException("Player is already authorized");
+    Objects.requireNonNull(reason, "reason");
+    if (!(sessions.get(player) instanceof Waiting waiting)
+        || !waiting.account().equals(user.getUuid())
+        || !sessions.replace(player, waiting, State.SAVING)) {
+      throw new IllegalStateException("This player is not waiting for this account");
     }
 
     try {
-      user.setLastAuthentication(Timestamp.valueOf(LocalDateTime.now()));
+      var now = Timestamp.valueOf(LocalDateTime.now());
+      user.setLastSeen(now);
+      user.setLastAuthentication(now);
       user.setIp(platformHandle.getIP(player));
       plugin.getDatabaseProvider().updateUser(user);
     } catch (RuntimeException e) {
-      unAuthorized.put(player, registered);
+      sessions.replace(player, State.SAVING, waiting);
       throw e;
     }
+
+    // A disconnect while the database was busy must not resurrect the connection.
+    if (!sessions.replace(player, State.SAVING, State.AUTHORIZED)) return;
 
     var audience = platformHandle.getAudienceForPlayer(player);
 
@@ -130,7 +146,10 @@ public class AuthenticAuthorizationProvider<P, S> extends AuthenticHandler<P, S>
     var uuid = platformHandle.getUUIDForPlayer(player);
     var totpProvider = plugin.getTOTPProvider();
 
-    if (secret == null || totpProvider == null) {
+    if (secret == null
+        || totpProvider == null
+        || !isAuthorized(player)
+        || !uuid.equals(user.getUuid())) {
       return false;
     }
 
@@ -153,6 +172,7 @@ public class AuthenticAuthorizationProvider<P, S> extends AuthenticHandler<P, S>
 
     user.setSecret(secret);
     plugin.getDatabaseProvider().updateUser(user);
+    awaiting2FA.remove(player, secret);
     totpAttemptCache.invalidate(uuid);
     return true;
   }
@@ -162,18 +182,19 @@ public class AuthenticAuthorizationProvider<P, S> extends AuthenticHandler<P, S>
    * being loaded, and to keep them locked out if that fails.
    */
   public void hold(P player) {
-    unAuthorized.putIfAbsent(player, true);
+    sessions.remove(player);
   }
 
   public void startTracking(User user, P player) {
     var audience = platformHandle.getAudienceForPlayer(player);
 
-    unAuthorized.put(player, user.isRegistered());
+    var waiting = new Waiting(user.getUuid(), user.isRegistered());
+    sessions.put(player, waiting);
 
     plugin.cancelOnExit(
         plugin.delay(
             () -> {
-              if (!unAuthorized.containsKey(player)) return;
+              if (sessions.get(player) != waiting) return;
               sendInfoMessage(user.isRegistered(), audience);
             },
             250),
@@ -185,7 +206,7 @@ public class AuthenticAuthorizationProvider<P, S> extends AuthenticHandler<P, S>
       plugin.cancelOnExit(
           plugin.delay(
               () -> {
-                if (!unAuthorized.containsKey(player)) return;
+                if (isAuthorized(player) || !sessions.containsKey(player)) return;
                 platformHandle.kick(player, plugin.getMessages().getMessage("kick-time-limit"));
               },
               limit * 1000L),
@@ -196,20 +217,17 @@ public class AuthenticAuthorizationProvider<P, S> extends AuthenticHandler<P, S>
   }
 
   private void broadcastActionbars() {
-    var wrong = new HashSet<P>();
-    unAuthorized.forEach(
-        (player, registered) -> {
-          var audience = platformHandle.getAudienceForPlayer(player);
+    notifyWaiting(this::sendActionBar);
+  }
 
-          if (audience == null) {
-            wrong.add(player);
-            return;
+  private void notifyWaiting(BiConsumer<Boolean, Audience> send) {
+    sessions.forEach(
+        (player, session) -> {
+          if (session instanceof Waiting waiting) {
+            var audience = platformHandle.getAudienceForPlayer(player);
+            if (audience != null) send.accept(waiting.registered(), audience);
           }
-
-          sendActionBar(registered, audience);
         });
-
-    wrong.forEach(unAuthorized::remove);
   }
 
   private void sendActionBar(boolean registered, Audience audience) {
@@ -236,25 +254,12 @@ public class AuthenticAuthorizationProvider<P, S> extends AuthenticHandler<P, S>
                 Duration.ofMillis(0))));
   }
 
-  public void stopTracking(P player) {
-    unAuthorized.remove(player);
+  public void acceptVerifiedPlayer(P player) {
+    sessions.put(player, State.AUTHORIZED);
   }
 
   public void notifyUnauthorized() {
-    var wrong = new HashSet<P>();
-    unAuthorized.forEach(
-        (player, registered) -> {
-          var audience = platformHandle.getAudienceForPlayer(player);
-
-          if (audience == null) {
-            wrong.add(player);
-            return;
-          }
-
-          sendInfoMessage(registered, audience);
-        });
-
-    wrong.forEach(unAuthorized::remove);
+    notifyWaiting(this::sendInfoMessage);
   }
 
   public boolean hasExceededTotpAttempts(P player) {

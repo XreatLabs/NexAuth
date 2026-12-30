@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import xyz.xreatlabs.nexauth.velocity.integration.LimboIntegrationVelocity.PortRange;
+import xyz.xreatlabs.nexauth.common.config.PortRange;
 
 class LimboPortRangeTest {
 

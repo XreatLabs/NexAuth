@@ -13,9 +13,10 @@ import com.velocitypowered.api.event.player.KickedFromServerEvent;
 import com.velocitypowered.api.event.player.PlayerChatEvent;
 import com.velocitypowered.api.event.player.ServerPreConnectEvent;
 import com.velocitypowered.api.proxy.Player;
+import com.velocitypowered.api.proxy.server.RegisteredServer;
+import java.util.Collection;
 import net.kyori.adventure.text.Component;
 import xyz.xreatlabs.nexauth.api.authorization.AuthorizationProvider;
-import xyz.xreatlabs.nexauth.api.configuration.Messages;
 import xyz.xreatlabs.nexauth.common.config.ConfigurationKeys;
 import xyz.xreatlabs.nexauth.common.config.PluginConfiguration;
 
@@ -23,11 +24,13 @@ public class Blockers {
 
   private final AuthorizationProvider<Player> authorizationProvider;
   private final PluginConfiguration configuration;
+  private final Collection<RegisteredServer> limbos;
 
   public Blockers(
       AuthorizationProvider<Player> authorizationProvider,
       PluginConfiguration configuration,
-      Messages messages) {
+      Collection<RegisteredServer> limbos) {
+    this.limbos = limbos;
     this.authorizationProvider = authorizationProvider;
     this.configuration = configuration;
   }
@@ -55,14 +58,14 @@ public class Blockers {
     event.setResult(CommandExecuteEvent.CommandResult.denied());
   }
 
-  @Subscribe(order = PostOrder.FIRST)
+  // Check the effective destination after routing plugins have had a chance to redirect.
+  @Subscribe(order = PostOrder.LAST)
   public void onServerConnect(ServerPreConnectEvent event) {
-    if (authorizationProvider.isAwaiting2FA(event.getPlayer())) {
-      if (!configuration
-          .get(ConfigurationKeys.LIMBO)
-          .contains(event.getOriginalServer().getServerInfo().getName())) {
-        event.setResult(ServerPreConnectEvent.ServerResult.denied());
-      }
+    var player = event.getPlayer();
+    if (authorizationProvider.isAuthorized(player) && !authorizationProvider.isAwaiting2FA(player))
+      return;
+    if (event.getResult().getServer().filter(limbos::contains).isEmpty()) {
+      event.setResult(ServerPreConnectEvent.ServerResult.denied());
     }
   }
 

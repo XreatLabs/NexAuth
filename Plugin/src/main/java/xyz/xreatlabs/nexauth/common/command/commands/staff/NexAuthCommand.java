@@ -350,14 +350,7 @@ public class NexAuthCommand<P> extends StaffCommand<P> {
           audience.sendMessage(getMessage("info-editing"));
 
           user.setLastNickname(newName);
-          if (user.getPremiumUUID() != null) {
-            user.setPremiumUUID(null);
-            plugin
-                .getEventProvider()
-                .unsafeFire(
-                    plugin.getEventTypes().premiumLoginSwitch,
-                    new AuthenticPremiumLoginSwitchEvent<>(user, null, plugin));
-          }
+          disablePremium(user);
           getDatabaseProvider().updateUser(user);
 
           audience.sendMessage(getMessage("info-edited"));
@@ -381,7 +374,7 @@ public class NexAuthCommand<P> extends StaffCommand<P> {
           user.setSecret(null);
           user.setIp(null);
           user.setLastAuthentication(null);
-          user.setPremiumUUID(null);
+          disablePremium(user);
           getDatabaseProvider().updateUser(user);
 
           audience.sendMessage(getMessage("info-edited"));
@@ -431,6 +424,16 @@ public class NexAuthCommand<P> extends StaffCommand<P> {
         });
   }
 
+  private void disablePremium(User user) {
+    if (user.getPremiumUUID() == null) return;
+    user.setPremiumUUID(null);
+    plugin
+        .getEventProvider()
+        .unsafeFire(
+            plugin.getEventTypes().premiumLoginSwitch,
+            new AuthenticPremiumLoginSwitchEvent<>(user, null, plugin));
+  }
+
   @Subcommand("user cracked")
   @CommandPermission("librepremium.user.cracked")
   @Syntax("{@@syntax.user-cracked}")
@@ -444,7 +447,7 @@ public class NexAuthCommand<P> extends StaffCommand<P> {
 
           audience.sendMessage(getMessage("info-editing"));
 
-          user.setPremiumUUID(null);
+          disablePremium(user);
           getDatabaseProvider().updateUser(user);
 
           audience.sendMessage(getMessage("info-edited"));

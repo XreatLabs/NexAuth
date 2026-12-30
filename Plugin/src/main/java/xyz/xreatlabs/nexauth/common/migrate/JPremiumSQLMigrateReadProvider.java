@@ -6,7 +6,6 @@
 
 package xyz.xreatlabs.nexauth.common.migrate;
 
-import java.sql.PreparedStatement;
 import java.util.Collection;
 import java.util.HashSet;
 import xyz.xreatlabs.nexauth.api.Logger;
@@ -26,13 +25,9 @@ public class JPremiumSQLMigrateReadProvider extends SQLMigrateReadProvider {
 
   @Override
   public Collection<User> getAllUsers() {
-    return connector.runQuery(
-        connection -> {
-          PreparedStatement ps =
-              connection.prepareStatement("SELECT * FROM `%s`".formatted(tableName));
-
-          var rs = ps.executeQuery();
-
+    return readRows(
+        "SELECT * FROM `%s`".formatted(tableName),
+        rs -> {
           var users = new HashSet<User>();
 
           while (rs.next()) {

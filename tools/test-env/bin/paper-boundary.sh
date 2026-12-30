@@ -96,7 +96,7 @@ wait_log_and_port() {
 trap stop_server EXIT
 
 if [[ ! -s "$NEXAUTH" ]]; then
-  (cd "$REPO_ROOT" && JAVA_HOME="$JAVA21" ./gradlew shadowJar)
+  (cd "$REPO_ROOT" && JAVA_HOME="$(dirname "$(dirname "$JAVA25")")" ./gradlew shadowJar)
 fi
 
 mkdir -p "$BOTDIR"
@@ -122,12 +122,16 @@ for version in "${versions[@]}"; do
   mkdir -p "$server_dir/plugins"
   cp "$jar" "$server_dir/server.jar"
   cp "$NEXAUTH" "$server_dir/plugins/NexAuth.jar"
+  if [[ -n "${API_PROBE_JAR:-}" ]]; then
+    cp "$API_PROBE_JAR" "$server_dir/plugins/NexAuthApiProbe.jar"
+  fi
   cp "$VIA_VERSION_JAR" "$server_dir/plugins/"
   cp "$VIA_BACKWARDS_JAR" "$server_dir/plugins/"
   [[ -d "$DATA_CACHE/NexAuth" ]] && cp -a "$DATA_CACHE/NexAuth" "$server_dir/plugins/"
 
   printf 'eula=true\n' > "$server_dir/eula.txt"
   printf '%s\n' \
+    'server-ip=127.0.0.1' \
     'server-port=25565' \
     'online-mode=false' \
     'enforce-secure-profile=false' \
@@ -174,7 +178,11 @@ for version in "${versions[@]}"; do
     cp -a "$server_dir/plugins/NexAuth" "$DATA_CACHE/NexAuth" || true
     name="B$(printf '%s' "$version" | tr -cd '0-9')$(date +%S)"
     if (cd "$BOTDIR" && MC_PORT=25565 MC_TEST_TIMEOUT=60000 node smoke-paper.js "$bver" "$name"); then
-      if grep -Eq 'IllegalAccessError|CorruptedFrameException|larger than expected|too small|\[.*ERROR\]' "$log"; then
+      if [[ -n "${API_PROBE_JAR:-}" ]] && ! grep -Fq "API_PROBE REGISTER $name" "$log"; then
+        echo "API_FAIL $version"
+        printf '%s\t%s\tAPI_FAIL\n' "$version" "$bver" >> "$results"
+        failed=1
+      elif grep -Eq 'IllegalAccessError|CorruptedFrameException|larger than expected|too small|\[.*ERROR\]' "$log"; then
         echo "LOG_ERROR $version"
         grep -En 'IllegalAccessError|CorruptedFrameException|larger than expected|too small|\[.*ERROR\]' "$log" || true
         printf '%s\t%s\tLOG_ERROR\n' "$version" "$bver" >> "$results"

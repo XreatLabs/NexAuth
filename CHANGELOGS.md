@@ -1,5 +1,22 @@
 # NexAuth Release Notes
 
+## NexAuth 1.0.0 (unreleased)
+
+This update introduces TOML settings and messages, faster embedded Velocity limbos, authentication and storage fixes, and a [developer API guide](API/README.md).
+
+### Upgrade from beta5
+
+1. Stop the server or proxy and back up the plugin directory and database. Keep the previous jar.
+2. Replace the jar on the proxy or on a standalone offline-mode Paper server. Keep proxy backends private.
+3. Start the server. NexAuth imports the old `.conf` files into `config.toml` and `messages.toml`. Check the logs, lobby and limbo destinations, database connection, and any translated messages.
+4. Test registration, login, rejection of an incorrect password and transfer to the intended destination. Verify premium and 2FA accounts if enabled.
+
+Integrations that choose custom Velocity limbos must register them through the server handler. Rebuild integrations against the matching API. For rollback, stop the server and restore the previous jar, plugin directory and matching database backup together.
+
+See [the full changelog](CHANGELOG.md) for changes to throttling, mail TLS, storage and supported platforms.
+
+---
+
 ## NexAuth 0.0.1-beta5
 
 ### Minecraft 26.4.1 and Velocity 4.4.1

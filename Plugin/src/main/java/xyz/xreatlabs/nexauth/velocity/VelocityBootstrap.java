@@ -96,7 +96,7 @@ public class VelocityBootstrap implements NexAuthProvider<Player, RegisteredServ
             new Blockers(
                 libreLogin.getAuthorizationProvider(),
                 libreLogin.getConfiguration(),
-                libreLogin.getMessages()));
+                libreLogin.getServerHandler().getLimboServers()));
     server.getEventManager().register(this, new VelocityListeners(libreLogin));
   }
 

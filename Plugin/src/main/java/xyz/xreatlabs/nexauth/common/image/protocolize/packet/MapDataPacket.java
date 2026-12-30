@@ -15,7 +15,6 @@ import dev.simplix.protocolize.api.mapping.ProtocolIdMapping;
 import dev.simplix.protocolize.api.packet.AbstractPacket;
 import dev.simplix.protocolize.api.util.ProtocolUtil;
 import io.netty.buffer.ByteBuf;
-import java.util.Arrays;
 import java.util.List;
 import xyz.xreatlabs.nexauth.common.image.protocolize.MapData;
 
@@ -27,7 +26,7 @@ import xyz.xreatlabs.nexauth.common.image.protocolize.MapData;
 public class MapDataPacket extends AbstractPacket {
 
   public static final List<ProtocolIdMapping> MAPPINGS =
-      Arrays.asList(
+      List.of(
           rangedIdMapping(MINECRAFT_1_13, MINECRAFT_1_14_4, 0x26),
           rangedIdMapping(MINECRAFT_1_15, MINECRAFT_1_15_2, 0x27),
           rangedIdMapping(MINECRAFT_1_16, MINECRAFT_1_16_1, 0x26),

@@ -13,6 +13,9 @@ import xyz.xreatlabs.nexauth.api.event.PlayerBasedEvent;
  * the player's real password. Note, that this event is fired when the player executes the following
  * commands: /login, /changepassword, /premium, /setemail. Use {@link #getSource()} to check the
  * source of the event.
+ *
+ * @param <P> The platform player type
+ * @param <S> The platform server or world type
  */
 public interface WrongPasswordEvent<P, S> extends PlayerBasedEvent<P, S> {
 

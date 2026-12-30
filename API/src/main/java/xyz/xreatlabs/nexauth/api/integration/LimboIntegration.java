@@ -9,6 +9,7 @@ package xyz.xreatlabs.nexauth.api.integration;
 /**
  * This interface provides support for Limbo.
  *
+ * @param <S> The platform server or world type
  * @author bivashy
  */
 public interface LimboIntegration<S> {

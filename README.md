@@ -1,6 +1,6 @@
 # NexAuth
 
-NexAuth is a Java 21 authentication plugin for modern Minecraft networks. It supports Velocity proxy deployments and direct Paper/Purpur server deployments, with premium auto-login, offline registration/login, TOTP support, database-backed users, and a built-in Paper limbo/runtime path.
+NexAuth is a Java 21 authentication plugin for modern Minecraft networks. It supports Velocity proxy deployments and direct Paper/Purpur server deployments, with premium auto-login, offline registration/login, TOTP support, database-backed users, and embedded Velocity limbos and Paper world routing.
 
 NexAuth began as a LibreLogin fork and now focuses on current Paper and Velocity behavior. BungeeCord and Waterfall support has been removed.
 
@@ -81,6 +81,10 @@ Use `/nexauth reload` to validate both files and see what changed. If either fai
 
 Leave `revision` unchanged. NexAuth adds missing defaults when it loads a file. Before rewriting existing TOML it saves a sibling `.bak` copy. Complete files are left alone. Keep backups and old configuration files private because they may contain credentials.
 
+## Developer API
+
+See the [developer guide](API/README.md) for the compile-only dependency, typed Paper and Velocity lookup, event handling and lifecycle. The server jar already contains the API.
+
 ## Local Development
 
 Build and test:
@@ -88,6 +92,8 @@ Build and test:
 ```bash
 JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 ./gradlew :Plugin:test shadowJar
 ```
+
+Run `JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64 python3 tools/check-release.py` to run both modules' checks, build the distribution, compile a separate integration plugin against an isolated local Maven repository and verify jar contents. This prints SHA-256 checksums. It creates no tags or remote publications.
 
 Set up the preserved local test environment:
 
@@ -108,6 +114,8 @@ Run the optimized Paper-only compatibility matrix:
 ```bash
 tools/test-env/bin/paper-boundary.sh
 ```
+
+After the distribution check, add `API_PROBE_JAR="$PWD/tools/api-probe/build/libs/NexAuthApiProbe.jar"` before the matrix command to require the registration event on each server. For the Velocity test, copy the probe jar into the test proxy's plugins folder, run the stack and look for `API_PROBE REGISTER` in its log after bot registration. Keep the probe off production servers.
 
 The matrix checks protocol/API boundary versions from Minecraft `1.20` through the latest Paper line instead of repeating every patch release.
 

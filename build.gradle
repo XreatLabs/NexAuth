@@ -7,7 +7,7 @@ plugins {
 
 defaultTasks 'spotlessApply', 'shadowJar'
 
-version = '0.0.1-beta5'
+version = '1.0.0-SNAPSHOT'
 
 subprojects {
     version = rootProject.version

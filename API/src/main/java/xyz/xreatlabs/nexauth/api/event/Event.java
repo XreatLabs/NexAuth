@@ -12,6 +12,8 @@ import xyz.xreatlabs.nexauth.api.PlatformHandle;
 /**
  * An abstract event for all events
  *
+ * @param <P> The platform player type
+ * @param <S> The platform server or world type
  * @author kyngs
  */
 public interface Event<P, S> {

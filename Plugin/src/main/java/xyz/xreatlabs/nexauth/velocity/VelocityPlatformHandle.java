@@ -70,9 +70,9 @@ public class VelocityPlatformHandle implements PlatformHandle<Player, Registered
   public RegisteredServer getServer(String name, boolean limbo) {
     Optional<RegisteredServer> serverOptional = plugin.getServer().getServer(name);
     if (serverOptional.isPresent()) return serverOptional.get();
-    if (limbo && plugin.getLimboIntegration() != null)
-      return plugin.getLimboIntegration().createLimbo(name);
-    return null;
+    if (!limbo) return null;
+    var integration = plugin.getLimboIntegration();
+    return integration == null ? null : integration.createLimbo(name);
   }
 
   @Override

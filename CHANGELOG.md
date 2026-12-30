@@ -7,6 +7,8 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0
 ## [Unreleased]
 
 ### Added
+- A typed developer API lookup through `NexAuthProvider.require`, a standalone integration plugin for Paper and Velocity, and a local distribution check covering the plugin jar, API, sources and Javadoc.
+- Database providers can implement targeted last-seen and last-server updates. The built-in SQL providers use these to avoid overwriting newer account data.
 - `limbo-max-players` limits how many players the embedded limbo holds at once (default 0, no limit).
 - Message `kick-internal-error`, shown when a player's account cannot be loaded.
 
@@ -22,6 +24,10 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0
 - `/nexauth reload` hides passwords and secrets in the differences it shows.
 
 ### Fixed
+- Authorization stays false until a login has been saved. A disconnect during the write no longer produces a login event. Unknown connections, mismatched accounts and future session timestamps cannot grant access.
+- Velocity checks the final connection destination against registered limbos before login and during 2FA setup.
+- Offline account events expose the account UUID. Staff changes to premium mode fire the switch event, and remembering a lobby respects routing listeners.
+- The API's Maven and Gradle metadata now expose public signature dependencies and target Java 21. Configuration reload rejects invalid limbo port ranges and negative capacities.
 - A database or Mojang failure while joining no longer lets a player through as if they were new: they are kicked with a message.
 - The new owner of a renamed premium name could be given the previous owner's account.
 - MySQL 8 could not be used with its default authentication. It works for databases on the same machine now; for others, the log says which option to add to `jdbc-url`.

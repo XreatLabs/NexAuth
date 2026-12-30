@@ -17,9 +17,12 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,11 +36,13 @@ import xyz.xreatlabs.nexauth.api.database.ReadWriteDatabaseProvider;
 import xyz.xreatlabs.nexauth.api.database.User;
 import xyz.xreatlabs.nexauth.api.event.events.AuthenticatedEvent.AuthenticationReason;
 import xyz.xreatlabs.nexauth.api.premium.PremiumUser;
+import xyz.xreatlabs.nexauth.api.provider.NexAuthProvider;
 import xyz.xreatlabs.nexauth.common.AuthenticNexAuth;
 import xyz.xreatlabs.nexauth.common.TestNexAuth;
 import xyz.xreatlabs.nexauth.common.TestNexAuth.TestPlayer;
 import xyz.xreatlabs.nexauth.common.authorization.ProfileConflictResolutionStrategy;
 import xyz.xreatlabs.nexauth.common.database.AuthenticUser;
+import xyz.xreatlabs.nexauth.common.event.events.AuthenticPasswordChangeEvent;
 import xyz.xreatlabs.nexauth.common.premium.AuthenticPremiumProvider;
 
 /** Who gets in, and above all who does not, with a real database behind it. */
@@ -212,6 +217,116 @@ class AuthenticListenersTest {
     var late = player(user);
     listeners.onPostLogin(late, null);
     assertFalse(authorized(late));
+  }
+
+  @Test
+  void futureTimestampsNeverCreateSessions() {
+    var user = account("ClockSkew", null, true);
+    user.setLastAuthentication(Timestamp.valueOf(LocalDateTime.now().plusHours(1)));
+    plugin.getDatabaseProvider().updateUser(user);
+    var player = player(user);
+    listeners.onPostLogin(player, null);
+    assertFalse(authorized(player));
+  }
+
+  @Test
+  void typedApiChecksAvailabilityAndPlatformTypes() {
+    NexAuthProvider<TestPlayer, String> provider = () -> plugin;
+    assertSame(plugin, NexAuthProvider.require(provider, TestPlayer.class, String.class));
+    assertThrows(
+        IllegalStateException.class,
+        () -> NexAuthProvider.require(null, TestPlayer.class, String.class));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> NexAuthProvider.require(provider, String.class, String.class));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> NexAuthProvider.require(provider, TestPlayer.class, Object.class));
+  }
+
+  @Test
+  void apiCannotAuthorizeAnUnknownConnectionOrAnotherAccount() {
+    var user = account("Owner", null, true);
+    var other = account("Other", null, true);
+    var player = player(user);
+    var auth = plugin.getAuthorizationProvider();
+    assertFalse(auth.isAuthorized(player));
+    assertThrows(
+        IllegalStateException.class,
+        () -> auth.authorize(user, player, AuthenticationReason.LOGIN));
+    listeners.onPostLogin(player, null);
+    assertThrows(
+        IllegalStateException.class,
+        () -> auth.authorize(other, player, AuthenticationReason.LOGIN));
+    assertFalse(auth.isAuthorized(player));
+    auth.authorize(user, player, AuthenticationReason.LOGIN);
+    assertTrue(auth.isAuthorized(player));
+    assertFalse(auth.isAuthorized(player(user)));
+    auth.onExit(player);
+    assertFalse(auth.isAuthorized(player));
+  }
+
+  @Test
+  void disconnectDuringWriteCannotPublishALogin() throws Exception {
+    var user = account("Leaving", null, true);
+    var player = player(user);
+    listeners.onPostLogin(player, null);
+    var auth = plugin.getAuthorizationProvider();
+    var events = new AtomicInteger();
+    plugin
+        .getEventProvider()
+        .subscribe(plugin.getEventTypes().authenticated, e -> events.incrementAndGet());
+    var entered = new CountDownLatch(1);
+    var resume = new CountDownLatch(1);
+    var real = plugin.getDatabaseProvider();
+    plugin.database =
+        (ReadWriteDatabaseProvider)
+            Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[] {ReadWriteDatabaseProvider.class},
+                (proxy, method, args) -> {
+                  if (method.getName().equals("updateUser")) {
+                    entered.countDown();
+                    if (!resume.await(5, TimeUnit.SECONDS))
+                      throw new AssertionError("Database was not released");
+                  }
+                  return method.invoke(real, args);
+                });
+    try (var executor = Executors.newSingleThreadExecutor()) {
+      var login = executor.submit(() -> auth.authorize(user, player, AuthenticationReason.LOGIN));
+      try {
+        assertTrue(entered.await(5, TimeUnit.SECONDS));
+        assertFalse(auth.isAuthorized(player));
+        auth.onExit(player);
+      } finally {
+        resume.countDown();
+      }
+      login.get(5, TimeUnit.SECONDS);
+    }
+    assertFalse(auth.isAuthorized(player));
+    assertEquals(0, events.get());
+  }
+
+  @Test
+  void offlineEventsExposeTheAccountAndSupportUnsubscribe() {
+    var user = account("Offline", null, true);
+    var events = plugin.getEventProvider();
+    var calls = new AtomicInteger();
+    var handler =
+        events.subscribe(
+            plugin.getEventTypes().passwordChange,
+            event -> {
+              if (event.getUUID().equals(user.getUuid())
+                  && event.getPlayer() == null
+                  && event.getUser() == user
+                  && event.getPlugin() == plugin) calls.incrementAndGet();
+            });
+    var event = new AuthenticPasswordChangeEvent<>(user, null, plugin, user.getHashedPassword());
+    events.fire(plugin.getEventTypes().passwordChange, event);
+    assertEquals(1, calls.get());
+    events.unsubscribe(handler);
+    events.fire(plugin.getEventTypes().passwordChange, event);
+    assertEquals(1, calls.get());
   }
 
   @Test

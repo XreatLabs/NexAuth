@@ -29,6 +29,7 @@ import xyz.xreatlabs.nexauth.api.util.ThrowableFunction;
 import xyz.xreatlabs.nexauth.common.TestNexAuth;
 import xyz.xreatlabs.nexauth.common.database.AuthenticUser;
 import xyz.xreatlabs.nexauth.common.database.connector.DatabaseUnavailableException;
+import xyz.xreatlabs.nexauth.common.migrate.AuthMeSQLMigrateReadProvider;
 
 class NexAuthSQLiteDatabaseProviderTest {
 
@@ -91,9 +92,46 @@ class NexAuthSQLiteDatabaseProviderTest {
     assertNull(updated.getHashedPassword());
     assertNull(updated.getPremiumUUID());
 
+    var newer = Timestamp.valueOf(user.getLastSeen().toLocalDateTime().plusHours(1));
+    database.updateLastSeen(user.getUuid(), newer);
+    database.updateLastSeen(user.getUuid(), user.getLastSeen());
+    database.updateLastServer(user.getUuid(), "second");
+    var current = database.getByUUID(user.getUuid());
+    assertEquals(newer, current.getLastSeen());
+    assertEquals("second", current.getLastServer());
+    assertEquals(user.getHashedPassword(), current.getHashedPassword());
+    assertEquals(user.getLastNickname(), current.getLastNickname());
+
     database.deleteUser(user);
     assertNull(database.getByUUID(user.getUuid()));
     assertTrue(database.getByIP("10.0.0.1").isEmpty());
+  }
+
+  @Test
+  void importsAnAuthMeAccountAndReleasesTheSourceTable() throws Exception {
+    plugin = TestNexAuth.start(folder);
+    var connector = (SQLDatabaseConnector) plugin.getRuntimeDatabaseConnector();
+    connector.runQuery(
+        connection -> {
+          try (var statement = connection.createStatement()) {
+            statement.execute(
+                "CREATE TABLE authme(realname TEXT, password TEXT, regdate INTEGER, lastlogin"
+                    + " INTEGER)");
+            statement.execute("INSERT INTO authme VALUES('Steve', '$SHA$salt$hash', 1000, 2000)");
+          }
+        });
+
+    var source = new AuthMeSQLMigrateReadProvider("authme", plugin.getLogger(), connector);
+    plugin.migrate(source, plugin.getDatabaseProvider());
+    var imported = plugin.getDatabaseProvider().getByName("Steve");
+    assertEquals(new HashedPassword("hash", "salt", "SHA-256"), imported.getHashedPassword());
+    assertEquals(new Timestamp(2000), imported.getLastSeen());
+    connector.runQuery(
+        connection -> {
+          try (var statement = connection.createStatement()) {
+            statement.execute("DROP TABLE authme");
+          }
+        });
   }
 
   @Test

@@ -28,6 +28,7 @@ public class AuthenticEventProvider<P, S> extends AuthenticHandler<P, S>
   }
 
   @Override
+  @SuppressWarnings("unchecked")
   public <E extends Event<P, S>> Consumer<E> subscribe(
       EventType<P, S, E> type, Consumer<E> handler) {
     listeners
@@ -43,20 +44,10 @@ public class AuthenticEventProvider<P, S> extends AuthenticHandler<P, S>
 
   @Override
   public <E extends Event<P, S>> void fire(EventType<P, S, E> type, E event) {
-    var set = listeners.get(type);
-
-    if (set == null || set.isEmpty()) return;
-
-    for (Consumer<Event<P, S>> consumer : set) {
-      try {
-        consumer.accept(event);
-      } catch (Throwable t) {
-        var name = type == null ? "unknown" : type.getClazz().getSimpleName();
-        plugin.getLogger().error("Unhandled exception in event listener for " + name, t);
-      }
-    }
+    unsafeFire(type, event);
   }
 
+  @SuppressWarnings("unchecked")
   public void unsafeFire(EventType<?, ?, ?> type, Event<?, ?> event) {
     var set = listeners.get(type);
 
@@ -66,8 +57,8 @@ public class AuthenticEventProvider<P, S> extends AuthenticHandler<P, S>
       try {
         consumer.accept((Event<P, S>) event);
       } catch (Throwable t) {
-        var name = type == null ? "unknown" : type.getClazz().getSimpleName();
-        plugin.getLogger().error("Unhandled exception in unsafe event listener for " + name, t);
+        var name = type.getClazz().getSimpleName();
+        plugin.getLogger().error("Unhandled exception in event listener for " + name, t);
       }
     }
   }

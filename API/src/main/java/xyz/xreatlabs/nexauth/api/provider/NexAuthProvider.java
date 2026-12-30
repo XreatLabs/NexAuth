@@ -22,4 +22,37 @@ public interface NexAuthProvider<P, S> {
    * @return the instance of the plugin
    */
   NexAuthPlugin<P, S> getNexAuth();
+
+  /**
+   * Gets a typed API from the platform's NexAuth plugin instance. Call after NexAuth has enabled.
+   * Depend on NexAuth and use the API as a compile-only dependency so both plugins share its
+   * classes.
+   *
+   * @param instance the plugin instance returned by the platform plugin manager
+   * @param playerType the platform's Player interface
+   * @param serverType World on Paper or RegisteredServer on Velocity
+   * @param <P> the player type
+   * @param <S> the server type
+   * @return the running API for this platform
+   * @throws IllegalStateException if the plugin is unavailable or has not initialized
+   * @throws IllegalArgumentException if the platform types do not match
+   */
+  @SuppressWarnings("unchecked")
+  static <P, S> NexAuthPlugin<P, S> require(
+      Object instance, Class<P> playerType, Class<S> serverType) {
+    if (!(instance instanceof NexAuthProvider<?, ?> provider)) {
+      throw new IllegalStateException(
+          "NexAuth is unavailable. Check your plugin dependency and do not bundle the API.");
+    }
+    var api = provider.getNexAuth();
+    if (api == null || api.getAuthorizationProvider() == null) {
+      throw new IllegalStateException("NexAuth has not initialized yet");
+    }
+    var platform = api.getPlatformHandle();
+    if (platform.getPlayerClass() != playerType || platform.getServerClass() != serverType) {
+      throw new IllegalArgumentException(
+          "Player or server type does not match the NexAuth platform");
+    }
+    return (NexAuthPlugin<P, S>) api;
+  }
 }

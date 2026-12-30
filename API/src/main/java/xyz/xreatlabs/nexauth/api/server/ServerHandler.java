@@ -27,6 +27,7 @@ public interface ServerHandler<P, S> {
    * @param server The server to ping
    * @return The data of the server, or null if the server is not online
    */
+  @Nullable
   ServerPing getLatestPing(S server);
 
   /**
@@ -41,6 +42,7 @@ public interface ServerHandler<P, S> {
    *     is cancelled
    * @return An optimal lobby server, or null if there are no lobby servers
    */
+  @Nullable
   S chooseLobbyServer(@Nullable User user, P player, boolean remember, boolean fallback)
       throws EventCancelledException;
 
@@ -55,6 +57,7 @@ public interface ServerHandler<P, S> {
    *     is cancelled
    * @return An optimal lobby server, or null if there are no lobby servers
    */
+  @Nullable
   S chooseLobbyServer(@Nullable User user, P player, boolean remember)
       throws EventCancelledException;
 
@@ -66,6 +69,7 @@ public interface ServerHandler<P, S> {
    * @param player The player we're choosing the server for
    * @return An optimal limbo server, or null if there are no limbo servers
    */
+  @Nullable
   S chooseLimboServer(User user, P player);
 
   /**

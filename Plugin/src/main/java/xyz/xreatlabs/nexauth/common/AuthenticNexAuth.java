@@ -310,10 +310,13 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
     }
 
     try {
-      Files.copy(
-          getResourceAsStream("LICENSE.txt"),
-          new File(folder, "LICENSE.txt").toPath(),
-          StandardCopyOption.REPLACE_EXISTING);
+      try (var license = getResourceAsStream("LICENSE.txt")) {
+        if (license != null)
+          Files.copy(
+              license,
+              new File(folder, "LICENSE.txt").toPath(),
+              StandardCopyOption.REPLACE_EXISTING);
+      }
     } catch (IOException ignored) {
       // Silently ignore
     }
@@ -420,25 +423,19 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
   private void connectToDB() {
     logger.info("Connecting to the database...");
 
+    DatabaseConnector<?, ?> connector = null;
     try {
       var registration = readProviders.get(configuration.get(DATABASE_TYPE));
       if (registration == null) {
-        logger.error(
-            "Database type %s doesn't exist, please check your configuration"
-                .formatted(configuration.get(DATABASE_TYPE)));
-        shutdownProxy(1);
+        throw new IllegalStateException(
+            "Unknown database type " + configuration.get(DATABASE_TYPE));
       }
-
-      DatabaseConnector<?, ?> connector = null;
 
       if (registration.databaseConnector() != null) {
         var connectorRegistration = getDatabaseConnector(registration.databaseConnector());
 
         if (connectorRegistration == null) {
-          logger.error(
-              "Database type %s is corrupted, please use a different one"
-                  .formatted(configuration.get(DATABASE_TYPE)));
-          shutdownProxy(1);
+          throw new IllegalStateException("No connector for database type " + registration.id());
         }
 
         connector =
@@ -455,19 +452,23 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
         databaseProvider = casted;
         databaseConnector = connector;
       } else {
-        logger.error(
-            "Database type %s cannot be used for writing, please use a different one"
-                .formatted(configuration.get(DATABASE_TYPE)));
-        shutdownProxy(1);
+        throw new IllegalStateException("Database type " + registration.id() + " is read-only");
       }
 
     } catch (Exception e) {
+      if (connector != null) {
+        try {
+          if (connector.connected()) connector.disconnect();
+        } catch (Exception closeFailure) {
+          logger.warn("Failed to close the database after startup failed", closeFailure);
+        }
+      }
       var cause = GeneralUtil.getFurthestCause(e);
-      logger.error("!! THIS IS MOST LIKELY NOT AN ERROR CAUSED BY NEXAUTH !!");
       logger.error(
-          "Failed to connect to the database, this most likely is caused by wrong credentials. Cause: %s: %s"
+          "Failed to open the database. Check the configured provider and credentials. Cause: %s: %s"
               .formatted(cause.getClass().getSimpleName(), cause.getMessage()));
       shutdownProxy(1);
+      return;
     }
 
     logger.info("Successfully connected to the database");
@@ -683,6 +684,8 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
         logger.warn("Failed to download forbidden passwords list, using template instead", e);
         Files.deleteIfExists(partial);
         try (var template = getResourceAsStream("forbidden-passwords-template.txt")) {
+          if (template == null)
+            throw new IOException("Missing forbidden-passwords-template.txt", e);
           Files.copy(template, file);
         }
       }
@@ -1102,11 +1105,7 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
 
   private void saveLastServer(UUID uuid, String server) {
     try {
-      var user = databaseProvider.getByUUID(uuid);
-      if (user != null) {
-        user.setLastServer(server);
-        databaseProvider.updateUser(user);
-      }
+      databaseProvider.updateLastServer(uuid, server);
     } catch (RuntimeException e) {
       logger.error("Could not save the last server of " + uuid, e);
     }

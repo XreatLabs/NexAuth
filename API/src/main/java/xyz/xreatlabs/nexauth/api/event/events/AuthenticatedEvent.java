@@ -9,10 +9,11 @@ package xyz.xreatlabs.nexauth.api.event.events;
 import xyz.xreatlabs.nexauth.api.event.PlayerBasedEvent;
 
 /**
- * This event is called after the player has authenticated Note, that this event will both be called
- * if the player has authenticated manually, or automatically. Use {@link #getReason()} to check the
- * reason for authentication.
+ * Fired after a manual or automatic login. The player is authorized at this point. Backend transfer
+ * or teleportation may still be pending. Use {@link #getReason()} to distinguish login paths.
  *
+ * @param <P> The platform player type
+ * @param <S> The platform server or world type
  * @author kyngs
  */
 public interface AuthenticatedEvent<P, S> extends PlayerBasedEvent<P, S> {

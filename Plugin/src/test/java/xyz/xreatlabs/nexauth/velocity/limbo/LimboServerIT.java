@@ -21,8 +21,7 @@ import io.netty.channel.nio.NioIoHandler;
 import io.netty.channel.socket.nio.NioSocketChannel;
 import io.netty.handler.codec.MessageToByteEncoder;
 import java.net.InetSocketAddress;
-import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.ArrayDeque;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
@@ -284,7 +283,7 @@ class LimboServerIT {
   /** Minimal client: queues whole de-framed packets, mirrors the limbo framing on write. */
   private static final class ClientStub extends SimpleChannelInboundHandler<ByteBuf> {
 
-    private final List<ByteBuf> packets = new CopyOnWriteArrayList<>();
+    private final ArrayDeque<ByteBuf> packets = new ArrayDeque<>();
     private final CountDownLatch closed = new CountDownLatch(1);
 
     private volatile Channel channel;
@@ -321,9 +320,7 @@ class LimboServerIT {
         if (packet != null) {
           return packet;
         }
-        if (!isOpen() && poll() == null) {
-          return null;
-        }
+        if (!isOpen()) return poll();
         if (System.nanoTime() >= deadline) {
           return null;
         }
@@ -338,10 +335,7 @@ class LimboServerIT {
 
     private ByteBuf poll() {
       synchronized (packets) {
-        if (packets.isEmpty()) {
-          return null;
-        }
-        return packets.remove(0);
+        return packets.poll();
       }
     }
 

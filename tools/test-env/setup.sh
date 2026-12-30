@@ -44,6 +44,7 @@ cp "$REPO_ROOT/Plugin/build/libs/NexAuth.jar" "$RUN_DIR/velocity/plugins/NexAuth
 
 printf 'eula=true\n' > "$RUN_DIR/paper/eula.txt"
 cat > "$RUN_DIR/paper/server.properties" <<'PROPS'
+server-ip=127.0.0.1
 server-port=25566
 online-mode=false
 enforce-secure-profile=false
@@ -57,7 +58,7 @@ PROPS
 printf 'nexauth-local-dev-forwarding-secret\n' > "$RUN_DIR/velocity/forwarding.secret"
 cat > "$RUN_DIR/velocity/velocity.toml" <<'TOML'
 config-version = "2.8"
-bind = "0.0.0.0:25565"
+bind = "127.0.0.1:25565"
 motd = "<#09add3>NexAuth Local Dev Proxy"
 show-max-players = 500
 online-mode = false

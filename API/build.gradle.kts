@@ -9,11 +9,11 @@ repositories {
 }
 
 dependencies {
-    api("javax.annotation:javax.annotation-api:1.3.2")
-    compileOnly("com.google.code.findbugs:jsr305:3.0.2")
-    compileOnly("com.google.guava:guava:33.8.0-jre")
-    compileOnly("net.kyori:adventure-api:5.2.0")
-    compileOnly("org.jetbrains:annotations:26.1.0")
+    // These types appear in public signatures. Consumers need them on their compile
+    // classpath, while the server provides them at runtime.
+    compileOnlyApi("com.google.guava:guava:33.8.0-jre")
+    compileOnlyApi("net.kyori:adventure-api:4.14.0")
+    compileOnlyApi("org.jetbrains:annotations:26.1.0")
 
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
@@ -32,16 +32,19 @@ tasks.named<JavaCompile>("compileJava") {
     options.release.set(21)
 }
 
-configurations.matching { it.name.endsWith("Classpath") }.configureEach {
-    attributes.attribute(org.gradle.api.attributes.java.TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 25)
-}
-
 java {
     toolchain {
         languageVersion.set(JavaLanguageVersion.of(25))
     }
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
     withSourcesJar()
     withJavadocJar()
+}
+
+tasks.withType<Jar>().configureEach {
+    from(rootProject.file("LICENSE"))
+    manifest.attributes("Implementation-Title" to "NexAuth API", "Implementation-Version" to project.version)
 }
 
 publishing {
@@ -62,6 +65,21 @@ publishing {
     publications {
         create<MavenPublication>("maven") {
             from(components["java"])
+            pom {
+                name.set("NexAuth API")
+                description.set("Plugin integration API for NexAuth on Paper and Velocity")
+                url.set("https://github.com/XreatLabs/NexAuth")
+                licenses {
+                    license {
+                        name.set("Mozilla Public License 2.0")
+                        url.set("https://mozilla.org/MPL/2.0/")
+                    }
+                }
+                scm {
+                    url.set("https://github.com/XreatLabs/NexAuth")
+                    connection.set("scm:git:https://github.com/XreatLabs/NexAuth.git")
+                }
+            }
         }
     }
 }

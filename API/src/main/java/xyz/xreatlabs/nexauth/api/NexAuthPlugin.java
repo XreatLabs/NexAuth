@@ -11,7 +11,7 @@ import java.io.InputStream;
 import java.sql.Timestamp;
 import java.util.Map;
 import java.util.UUID;
-import javax.annotation.Nullable;
+import org.jetbrains.annotations.Nullable;
 import xyz.xreatlabs.nexauth.api.authorization.AuthorizationProvider;
 import xyz.xreatlabs.nexauth.api.configuration.Messages;
 import xyz.xreatlabs.nexauth.api.crypto.CryptoProvider;
@@ -57,6 +57,7 @@ public interface NexAuthPlugin<P, S> {
    * @param name The name of the resource
    * @return The input stream, or null if the resource does not exist
    */
+  @Nullable
   InputStream getResourceAsStream(String name);
 
   /**
@@ -84,8 +85,9 @@ public interface NexAuthPlugin<P, S> {
    * Gets the plugin's crypto provider by the algorithm.
    *
    * @param id The algorithm ID
-   * @return The crypto provider
+   * @return The crypto provider, or null for an unknown ID
    */
+  @Nullable
   CryptoProvider getCryptoProvider(String id);
 
   /**
@@ -105,15 +107,17 @@ public interface NexAuthPlugin<P, S> {
   /**
    * Gets the plugin's TOTP provider.
    *
-   * @return The TOTP provider
+   * @return The TOTP provider, or null if disabled
    */
+  @Nullable
   TOTPProvider getTOTPProvider();
 
   /**
    * Gets the plugin's image projector.
    *
-   * @return The image projector
+   * @return The image projector, or null if unavailable
    */
+  @Nullable
   ImageProjector<P> getImageProjector();
 
   /**
@@ -215,6 +219,7 @@ public interface NexAuthPlugin<P, S> {
    * @param uuid The UUID of the player
    * @return The player, or null if the player is not present on this proxy
    */
+  @Nullable
   P getPlayerForUUID(UUID uuid);
 
   /**

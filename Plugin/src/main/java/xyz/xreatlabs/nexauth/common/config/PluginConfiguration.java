@@ -176,6 +176,8 @@ public final class PluginConfiguration {
   private static int integer(String path, long number) throws CorruptedConfigurationException {
     if (number < Integer.MIN_VALUE || number > Integer.MAX_VALUE)
       throw new CorruptedConfigurationException(path + " is outside the 32-bit integer range");
+    if (path.equals("limbo-max-players") && number < 0)
+      throw new CorruptedConfigurationException("limbo-max-players must be zero or greater");
     if (path.endsWith(".port") && (number < 1 || number > 65535))
       throw new CorruptedConfigurationException(path + " must be between 1 and 65535");
     return (int) number;
@@ -184,6 +186,7 @@ public final class PluginConfiguration {
   private static String option(String path, String text) throws CorruptedConfigurationException {
     try {
       return switch (path) {
+        case "limbo-port-range" -> PortRange.parse(text).toString();
         case "profile-conflict-resolution-strategy" ->
             ProfileConflictResolutionStrategy.valueOf(text.toUpperCase(Locale.ROOT)).name();
         case "new-uuid-creator" -> NewUUIDCreator.valueOf(text.toUpperCase(Locale.ROOT)).name();

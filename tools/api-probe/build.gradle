@@ -1,0 +1,42 @@
+plugins {
+    id 'java'
+}
+
+// Intentionally a separate build. Only the Maven artifact is available to the consumer.
+repositories {
+    mavenLocal()
+    mavenCentral()
+    maven { url = uri('https://repo.papermc.io/repository/maven-public/') }
+}
+
+sourceSets {
+    consumer {}
+    main {
+        compileClasspath += consumer.output
+    }
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(25)
+}
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+}
+
+configurations.consumerCompileClasspath {
+    attributes.attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 21)
+}
+configurations.compileClasspath {
+    attributes.attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 25)
+}
+
+dependencies {
+    consumerCompileOnly "xyz.xreatlabs.nexauth:API:${project.property('apiVersion')}"
+    compileOnly "xyz.xreatlabs.nexauth:API:${project.property('apiVersion')}"
+    compileOnly 'io.papermc.paper:paper-api:26.4.1.build.90-beta'
+    compileOnly 'com.velocitypowered:velocity-api:4.4.1'
+}
+
+jar {
+    from sourceSets.consumer.output
+}

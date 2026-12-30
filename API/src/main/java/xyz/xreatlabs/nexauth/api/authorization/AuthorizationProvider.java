@@ -34,9 +34,10 @@ public interface AuthorizationProvider<P> {
   boolean isAwaiting2FA(P player);
 
   /**
-   * Authorizes the player, if the player is not already authorized. Implementation must make sure
-   * that {@link #isAuthorized(P)} returns false.
+   * Completes a pending login after the caller has verified the player's credentials. Performs
+   * blocking storage work. Only the account bound to this connection can be authorized.
    *
+   * @throws IllegalStateException if this connection is not waiting for this account
    * @param user The user.
    * @param player The player.
    * @param reason The reason for authorization.

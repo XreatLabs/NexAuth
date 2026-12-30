@@ -11,6 +11,8 @@ import org.jetbrains.annotations.Nullable;
 /**
  * An abstract event for events, that require server choosing
  *
+ * @param <P> The platform player type
+ * @param <S> The platform server or world type
  * @author kyngs
  */
 public interface ServerChooseEvent<P, S> extends PlayerBasedEvent<P, S> {

@@ -6,6 +6,7 @@
 
 package xyz.xreatlabs.nexauth.common.event;
 
+import java.util.Objects;
 import java.util.UUID;
 import net.kyori.adventure.audience.Audience;
 import org.jetbrains.annotations.Nullable;
@@ -29,7 +30,10 @@ public class AuthenticPlayerBasedEvent<P, S> implements PlayerBasedEvent<P, S> {
     this.platformHandle = plugin.getPlatformHandle();
     this.user = user;
     this.audience = player == null ? Audience.empty() : platformHandle.getAudienceForPlayer(player);
-    this.uuid = player == null ? null : platformHandle.getUUIDForPlayer(player);
+    this.uuid =
+        player == null
+            ? Objects.requireNonNull(user, "Offline events require an account").getUuid()
+            : platformHandle.getUUIDForPlayer(player);
     this.player = player;
   }
 

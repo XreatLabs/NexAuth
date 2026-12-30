@@ -1,0 +1,7 @@
+{
+  "id": "nexauthapiprobe",
+  "name": "NexAuthApiProbe",
+  "version": "1.0",
+  "main": "probe.VelocityProbe",
+  "dependencies": [{ "id": "nexauth", "optional": false }]
+}

@@ -37,10 +37,9 @@ public class RegisterCommand<P> extends AuthorizationCommand<P> {
 
           setPassword(sender, user, password, "info-registering");
 
-          sender.sendMessage(getMessage("info-registered"));
-
           getAuthorizationProvider()
               .authorize(user, player, AuthenticatedEvent.AuthenticationReason.REGISTER);
+          sender.sendMessage(getMessage("info-registered"));
         });
   }
 }

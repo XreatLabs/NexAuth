@@ -200,6 +200,9 @@ public class VelocityListeners
 
   @Subscribe(order = PostOrder.EARLY)
   public void onKick(KickedFromServerEvent event) {
+    // A player still in limbo must never be redirected to a fallback lobby.
+    var auth = plugin.getAuthorizationProvider();
+    if (!auth.isAuthorized(event.getPlayer()) || auth.isAwaiting2FA(event.getPlayer())) return;
     var reason = event.getServerKickReason().orElse(Component.text("null"));
     var message =
         plugin
