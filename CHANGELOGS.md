@@ -1,8 +1,19 @@
 # NexAuth Release Notes
 
-## NexAuth 1.0.0 (unreleased)
+## NexAuth 1.0.0
 
-This update introduces TOML settings and messages, faster embedded Velocity limbos, authentication and storage fixes, and a [developer API guide](API/README.md).
+NexAuth 1.0.0 introduces TOML settings and messages, faster embedded Velocity limbos, and a [developer API](https://docs.xreatlabs.space/nexauth/api/overview) with typed access on both platforms.
+
+### Installation
+
+Install only `NexAuth.jar` on Velocity or a standalone Paper/Purpur server. Supported Paper versions run from 1.20 through 26.4.1. NexAuth requires Java 21 or later. Paper 26.x and Velocity 4.x require Java 25.
+
+### What changed
+
+- Login stays blocked until the database saves the account. Failed attempts count across reconnects.
+- Velocity restricts unauthenticated connections to registered limbos and reuses encoded packets across clients.
+- Paper protects hidden inventories on newer protocols. Enrolled players still need their 2FA code when Protocolize is absent.
+- The [GitHub release](https://github.com/XreatLabs/NexAuth/releases/tag/1.0.0) includes the standalone API, sources, Javadoc, Maven POM and SHA-256 checksums. Use the API as a compile-only dependency.
 
 ### Upgrade from beta5
 
@@ -13,7 +24,7 @@ This update introduces TOML settings and messages, faster embedded Velocity limb
 
 Integrations that choose custom Velocity limbos must register them through the server handler. Rebuild integrations against the matching API. For rollback, stop the server and restore the previous jar, plugin directory and matching database backup together.
 
-See [the full changelog](CHANGELOG.md) for changes to throttling, mail TLS, storage and supported platforms.
+See the [full changelog](https://github.com/XreatLabs/NexAuth/blob/1.0.0/CHANGELOG.md) and [changes since beta5](https://github.com/XreatLabs/NexAuth/compare/0.0.1-beta5...1.0.0).
 
 ---
 

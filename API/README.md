@@ -2,15 +2,24 @@
 
 Use the API from the same revision as the server plugin. NexAuth includes the API at runtime. Keep it out of your plugin jar so both plugins use the same classes.
 
-## Compile against the snapshot
+## Compile against 1.0.0
 
-From the NexAuth repository root with JDK 25, run `./gradlew :API:publishToMavenLocal`. This builds a Java 21 API, source jar, Javadoc jar and Maven metadata on your machine. The snapshot is unpublished.
+Download [API-1.0.0.jar](https://github.com/XreatLabs/NexAuth/releases/download/1.0.0/API-1.0.0.jar) into your project's `libs/` directory and use `compileOnly(files("libs/API-1.0.0.jar"))` alongside the platform API.
+
+To use Maven coordinates, install the [API jar and POM](https://github.com/XreatLabs/NexAuth/releases/tag/1.0.0) with the following command. You can also run `./gradlew :API:publishToMavenLocal` from the `1.0.0` checkout with JDK 25.
+
+```bash
+mvn install:install-file -Dfile=API-1.0.0.jar -DpomFile=API-1.0.0.pom
+```
 
 ```kotlin
-repositories { mavenLocal(); mavenCentral() }
+repositories {
+    mavenLocal()
+    mavenCentral()
+}
 
 dependencies {
-    compileOnly("xyz.xreatlabs.nexauth:API:1.0.0-SNAPSHOT")
+    compileOnly("xyz.xreatlabs.nexauth:API:1.0.0")
 }
 ```
 

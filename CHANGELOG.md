@@ -6,6 +6,8 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-30
+
 ### Added
 - A typed developer API lookup through `NexAuthProvider.require`, a standalone integration plugin for Paper and Velocity, and a local distribution check covering the plugin jar, API, sources and Javadoc.
 - Database providers can implement targeted last-seen and last-server updates. The built-in SQL providers use these to avoid overwriting newer account data.
@@ -28,15 +30,15 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0
 - Velocity checks the final connection destination against registered limbos before login and during 2FA setup.
 - Offline account events expose the account UUID. Staff changes to premium mode fire the switch event, and remembering a lobby respects routing listeners.
 - The API's Maven and Gradle metadata now expose public signature dependencies and target Java 21. Configuration reload rejects invalid limbo port ranges and negative capacities.
-- A database or Mojang failure while joining no longer lets a player through as if they were new: they are kicked with a message.
-- The new owner of a renamed premium name could be given the previous owner's account.
+- Players now receive a disconnect message if the database or Mojang lookup fails during login.
+- Reusing a former premium name no longer grants access to the previous owner’s account.
 - MySQL 8 could not be used with its default authentication. It works for databases on the same machine now; for others, the log says which option to add to `jdbc-url`.
 - With SQLite and PostgreSQL, two accounts whose names differ only in case can no longer both be registered.
 - A server that has just come up is noticed before a player is kicked for lack of a lobby, and the backend's own reason is shown and logged when it refuses a player.
 - Kicking a player for too many wrong 2FA codes failed because the message did not exist.
 - 2FA codes starting with 0 were refused.
 - A configuration file without a `revision` crashed the plugin.
-- Paper: unauthorized players could still take part in several events, and the hidden inventory leaked through newer packets.
+- Paper blocks more interactions before authentication and keeps inventories hidden on newer protocols.
 
 ## [0.0.1-beta5] - 2026-12-26
 

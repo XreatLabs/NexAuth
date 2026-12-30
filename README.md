@@ -41,6 +41,8 @@ NexAuth began as a LibreLogin fork and now focuses on current Paper and Velocity
 
 ## Installation
 
+Download [NexAuth.jar for 1.0.0](https://github.com/XreatLabs/NexAuth/releases/download/1.0.0/NexAuth.jar) or get it on [Modrinth](https://modrinth.com/plugin/nexauth). The separate API artifacts are for developers.
+
 ### Velocity Proxy
 
 1. Build or download `NexAuth.jar`.
