@@ -14,12 +14,17 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import xyz.xreatlabs.nexauth.api.PlatformHandle;
 import xyz.xreatlabs.nexauth.api.server.ServerPing;
 
 public class VelocityPlatformHandle implements PlatformHandle<Player, RegisteredServer> {
+  private static final int PING_TIMEOUT_SECONDS = 5;
+
   private final VelocityNexAuth plugin;
 
   public VelocityPlatformHandle(VelocityNexAuth plugin) {
@@ -38,26 +43,22 @@ public class VelocityPlatformHandle implements PlatformHandle<Player, Registered
 
   @Override
   public CompletableFuture<Throwable> movePlayer(Player player, RegisteredServer to) {
-    return CompletableFuture.supplyAsync(
-        () -> {
-          try {
-            var result = player.createConnectionRequest(to).connect().get();
-            var reason = result.getReasonComponent();
-            return result.isSuccessful()
-                ? null
-                : reason
-                    .map(
-                        component ->
-                            new RuntimeException(
-                                "Failed to move player: "
-                                    + Component.empty().append(component).content()))
-                    .orElseGet(() -> new RuntimeException("Failed to move player"));
-          } catch (InterruptedException ignored) {
-            return null;
-          } catch (ExecutionException e) {
-            return e.getCause();
-          }
-        });
+    return player
+        .createConnectionRequest(to)
+        .connect()
+        .handle(
+            (result, throwable) -> {
+              if (throwable != null) return throwable;
+              if (result.isSuccessful()) return null;
+              return new RuntimeException(
+                  result
+                      .getReasonComponent()
+                      .map(
+                          reason ->
+                              "Failed to move player: "
+                                  + PlainTextComponentSerializer.plainText().serialize(reason))
+                      .orElse("Failed to move player: " + result.getStatus()));
+            });
   }
 
   @Override
@@ -92,14 +93,17 @@ public class VelocityPlatformHandle implements PlatformHandle<Player, Registered
   @Override
   public ServerPing ping(RegisteredServer server) {
     try {
-      var players = server.ping().get().getPlayers();
+      var players = server.ping().get(PING_TIMEOUT_SECONDS, TimeUnit.SECONDS).getPlayers();
 
       return players
           .map(value -> new ServerPing(value.getMax() == -1 ? Integer.MAX_VALUE : value.getMax()))
           .orElse(null);
 
-    } catch (InterruptedException | ExecutionException e) {
-      plugin.getLogger().debug("Failed to ping server " + e.getMessage());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return null;
+    } catch (ExecutionException | TimeoutException e) {
+      plugin.getLogger().debug("Failed to ping server " + getServerName(server), e);
       return null;
     }
   }
@@ -130,7 +134,7 @@ public class VelocityPlatformHandle implements PlatformHandle<Player, Registered
   public String getPlayersVirtualHost(Player player) {
     var virt = player.getVirtualHost().orElse(null);
 
-    return virt == null ? null : virt.getHostName();
+    return virt == null ? null : virt.getHostString();
   }
 
   @Override

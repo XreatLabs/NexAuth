@@ -11,15 +11,18 @@ import static org.junit.jupiter.api.Assertions.*;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ForwardingTest {
 
   private static final byte[] SECRET = "s3cret-velocity-key".getBytes(StandardCharsets.UTF_8);
+
+  private static final byte[] TOKEN = "tok123".getBytes(StandardCharsets.UTF_8);
 
   private static final String NUL = String.valueOf((char) 0);
 
@@ -136,7 +139,7 @@ class ForwardingTest {
             + NUL
             + "[{\"name\":\"bungeeguard-token\",\"value\":\"tok123\"}]";
 
-    Forwarding.Profile profile = Forwarding.verifyBungeeGuard(host, List.of("tok123"));
+    Forwarding.Profile profile = Forwarding.verifyBungeeGuard(host, TOKEN);
     assertNotNull(profile);
     assertEquals("10.0.0.9", profile.address());
     assertEquals(uuid, profile.uuid());
@@ -153,14 +156,57 @@ class ForwardingTest {
             + NUL
             + "[{\"name\":\"bungeeguard-token\",\"value\":\"wrong\"}]";
 
-    assertNull(Forwarding.verifyBungeeGuard(host, List.of("tok123")));
+    assertNull(Forwarding.verifyBungeeGuard(host, TOKEN));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "not-json",
+        "",
+        "{}",
+        "null",
+        "[null]",
+        "[1]",
+        "[[]]",
+        "[{\"name\":null}]",
+        "[{\"name\":\"bungeeguard-token\"}]",
+        "[{\"name\":\"bungeeguard-token\",\"value\":{}}]",
+        "[{\"name\":\"bungeeguard-token\",\"value\":\"\"}]"
+      })
+  void bungeeGuardRejectsMalformedProperties(String properties) {
+    String host = "proxy" + NUL + "10.0.0.9" + NUL + UUID.randomUUID() + NUL + properties;
+
+    assertNull(Forwarding.verifyBungeeGuard(host, TOKEN));
   }
 
   @Test
-  void bungeeGuardRejectsMalformedProperties() {
-    String host = "proxy" + NUL + "10.0.0.9" + NUL + UUID.randomUUID() + NUL + "not-json";
+  void malformedUuidIsRejectedInsteadOfThrowing() {
+    String host = "proxy" + NUL + "10.0.0.9" + NUL + "no-uuid";
 
-    assertNull(Forwarding.verifyBungeeGuard(host, List.of("tok123")));
+    assertNull(Forwarding.splitLegacy(host));
+    assertNull(
+        Forwarding.verifyBungeeGuard(
+            host + NUL + "[{\"name\":\"bungeeguard-token\",\"value\":\"tok123\"}]", TOKEN));
+  }
+
+  @Test
+  void missingSecretNeverVerifies() throws Exception {
+    String host =
+        "proxy"
+            + NUL
+            + "10.0.0.9"
+            + NUL
+            + UUID.randomUUID()
+            + NUL
+            + "[{\"name\":\"bungeeguard-token\",\"value\":\"\"}]";
+    assertNull(Forwarding.verifyBungeeGuard(host, new byte[0]));
+    assertNull(Forwarding.verifyBungeeGuard(host, null));
+
+    ByteBuf payload = modernPayload(1, "127.0.0.1", UUID.randomUUID(), "Kraters");
+    assertNull(Forwarding.verifyModern(payload, new byte[0]));
+    assertNull(Forwarding.verifyModern(payload, null));
+    payload.release();
   }
 
   @Test

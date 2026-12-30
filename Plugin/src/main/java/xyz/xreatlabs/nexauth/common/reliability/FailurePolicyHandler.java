@@ -21,13 +21,7 @@ public class FailurePolicyHandler {
   }
 
   public void handle(FailurePolicyMode mode, String message, Throwable throwable) {
-    if (message != null && !message.isBlank()) {
-      logger.error(message);
-    }
-
-    if (throwable != null) {
-      throwable.printStackTrace();
-    }
+    logger.error(message, throwable);
 
     switch (mode) {
       case HARD_FAIL -> hardFailAction.run();

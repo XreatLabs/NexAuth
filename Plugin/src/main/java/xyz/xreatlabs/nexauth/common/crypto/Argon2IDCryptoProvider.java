@@ -6,8 +6,8 @@
 
 package xyz.xreatlabs.nexauth.common.crypto;
 
+import java.security.MessageDigest;
 import java.security.SecureRandom;
-import java.util.Arrays;
 import org.bouncycastle.crypto.generators.Argon2BytesGenerator;
 import org.bouncycastle.crypto.params.Argon2Parameters;
 import org.jetbrains.annotations.Nullable;
@@ -19,7 +19,7 @@ import xyz.xreatlabs.nexauth.common.util.CryptoUtil;
 public class Argon2IDCryptoProvider implements CryptoProvider {
 
   private final Logger logger;
-  private SecureRandom random;
+  private final SecureRandom random;
 
   public Argon2IDCryptoProvider(Logger logger) {
     this.logger = logger;
@@ -60,7 +60,7 @@ public class Argon2IDCryptoProvider implements CryptoProvider {
     generator.init(params.parameters());
     generator.generateBytes(input.toCharArray(), hashBytes);
 
-    return Arrays.equals(hashBytes, params.hash());
+    return MessageDigest.isEqual(hashBytes, params.hash());
   }
 
   @Override

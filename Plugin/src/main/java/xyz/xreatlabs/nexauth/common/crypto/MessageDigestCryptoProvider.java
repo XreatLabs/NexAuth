@@ -7,6 +7,7 @@
 package xyz.xreatlabs.nexauth.common.crypto;
 
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
@@ -16,7 +17,7 @@ import xyz.xreatlabs.nexauth.api.crypto.HashedPassword;
 public class MessageDigestCryptoProvider implements CryptoProvider {
 
   private final SecureRandom random;
-  private final MessageDigest sha256;
+  private final String algorithm;
   private final String identifier;
 
   public MessageDigestCryptoProvider(String identifier) {
@@ -28,11 +29,24 @@ public class MessageDigestCryptoProvider implements CryptoProvider {
 
     random = new SecureRandom();
 
+    algorithm = md;
+    newDigest(); // fail early if it does not exist
+  }
+
+  /** Digests keep state, so every calculation needs its own. */
+  private MessageDigest newDigest() {
     try {
-      sha256 = MessageDigest.getInstance(md);
+      return MessageDigest.getInstance(algorithm);
     } catch (NoSuchAlgorithmException e) {
-      throw new RuntimeException(e);
+      throw new IllegalArgumentException(e);
     }
+  }
+
+  /** Compares in a time that does not depend on how much of the hash is right. */
+  protected static boolean hashEquals(String calculated, String stored) {
+    return stored != null
+        && MessageDigest.isEqual(
+            calculated.getBytes(StandardCharsets.UTF_8), stored.getBytes(StandardCharsets.UTF_8));
   }
 
   protected String randomSalt() {
@@ -42,8 +56,8 @@ public class MessageDigestCryptoProvider implements CryptoProvider {
   }
 
   protected String plainHash(String input) {
-    byte[] inputBytes = input.getBytes();
-    byte[] hashedBytes = this.sha256.digest(inputBytes);
+    byte[] inputBytes = input.getBytes(StandardCharsets.UTF_8);
+    byte[] hashedBytes = newDigest().digest(inputBytes);
     return String.format("%064x", new BigInteger(1, hashedBytes));
   }
 
@@ -60,7 +74,7 @@ public class MessageDigestCryptoProvider implements CryptoProvider {
     var salt = password.salt();
     var hash = password.hash();
     var hashedInput = salt == null ? plainHash(input) : plainHash(plainHash(input) + salt);
-    return hashedInput.equals(hash);
+    return hashEquals(hashedInput, hash);
   }
 
   @Override

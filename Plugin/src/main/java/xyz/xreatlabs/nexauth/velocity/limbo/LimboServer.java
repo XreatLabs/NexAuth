@@ -7,87 +7,127 @@
 package xyz.xreatlabs.nexauth.velocity.limbo;
 
 import io.netty.bootstrap.ServerBootstrap;
-import io.netty.channel.ChannelFactory;
+import io.netty.channel.Channel;
+import io.netty.channel.ChannelInitializer;
 import io.netty.channel.ChannelOption;
-import io.netty.channel.EventLoopGroup;
-import io.netty.channel.MultiThreadIoEventLoopGroup;
-import io.netty.channel.ServerChannel;
-import io.netty.channel.epoll.Epoll;
-import io.netty.channel.epoll.EpollIoHandler;
-import io.netty.channel.epoll.EpollServerSocketChannel;
-import io.netty.channel.nio.NioIoHandler;
-import io.netty.channel.socket.nio.NioServerSocketChannel;
+import io.netty.channel.group.ChannelGroup;
+import io.netty.channel.group.DefaultChannelGroup;
+import io.netty.handler.timeout.ReadTimeoutHandler;
+import io.netty.util.concurrent.GlobalEventExecutor;
+import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.util.Collections;
-import java.util.Set;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-public final class LimboServer {
+/**
+ * A minimal Minecraft server that holds players in an empty world until they have authenticated.
+ */
+public final class LimboServer implements AutoCloseable {
+
+  static final Logger LOGGER = LoggerFactory.getLogger("nexauth-limbo");
 
   private final LimboSettings settings;
-  private final UUID sessionId = UUID.randomUUID();
-  private final Set<LimboConnection> connections = ConcurrentHashMap.newKeySet();
+  private final LimboTransport transport;
+  private final boolean ownsTransport;
+  private final AtomicInteger players = new AtomicInteger();
+  private final ChannelGroup channels = new DefaultChannelGroup(GlobalEventExecutor.INSTANCE, true);
 
-  private EventLoopGroup bossGroup;
-  private EventLoopGroup workerGroup;
-
+  /** Creates a server with threads of its own. */
   public LimboServer(LimboSettings settings) {
+    this(settings, new LimboTransport(), true);
+  }
+
+  /** Creates a server on shared threads, which stay up when it is closed. */
+  public LimboServer(LimboSettings settings, LimboTransport transport) {
+    this(settings, transport, false);
+  }
+
+  private LimboServer(LimboSettings settings, LimboTransport transport, boolean ownsTransport) {
     this.settings = settings;
+    this.transport = transport;
+    this.ownsTransport = ownsTransport;
   }
 
-  public void start(InetSocketAddress addr) throws Exception {
-    ChannelFactory<? extends ServerChannel> channelFactory;
-
-    if (Epoll.isAvailable()) {
-      bossGroup = new MultiThreadIoEventLoopGroup(1, EpollIoHandler.newFactory());
-      workerGroup = new MultiThreadIoEventLoopGroup(2, EpollIoHandler.newFactory());
-      channelFactory = EpollServerSocketChannel::new;
-    } else {
-      bossGroup = new MultiThreadIoEventLoopGroup(1, NioIoHandler.newFactory());
-      workerGroup = new MultiThreadIoEventLoopGroup(2, NioIoHandler.newFactory());
-      channelFactory = NioServerSocketChannel::new;
+  /**
+   * Starts listening and returns once connections are accepted.
+   *
+   * @return the bound address, which carries the chosen port when port 0 was requested
+   * @throws IOException when the address cannot be bound, for example because it is in use
+   */
+  public InetSocketAddress start(InetSocketAddress address) throws IOException {
+    var bind =
+        new ServerBootstrap()
+            .group(transport.group())
+            .channel(transport.channelType())
+            .option(ChannelOption.SO_REUSEADDR, true)
+            .childOption(ChannelOption.TCP_NODELAY, true)
+            .childHandler(
+                new ChannelInitializer<>() {
+                  @Override
+                  protected void initChannel(Channel channel) {
+                    LimboServer.this.initChannel(channel);
+                  }
+                })
+            .bind(address)
+            .awaitUninterruptibly();
+    if (!bind.isSuccess()) {
+      throw bind.cause() instanceof IOException e
+          ? e
+          : new IOException("Cannot listen on " + address, bind.cause());
     }
-
-    new ServerBootstrap()
-        .group(bossGroup, workerGroup)
-        .channelFactory(channelFactory)
-        .childHandler(new LimboChannelInitializer(this))
-        .childOption(ChannelOption.TCP_NODELAY, true)
-        .option(ChannelOption.SO_REUSEADDR, true)
-        .localAddress(addr)
-        .bind()
-        .sync();
+    channels.add(bind.channel());
+    return (InetSocketAddress) bind.channel().localAddress();
   }
 
+  private void initChannel(Channel channel) {
+    channels.add(channel);
+    channel
+        .pipeline()
+        .addLast(new ReadTimeoutHandler(settings.readTimeoutSeconds()))
+        .addLast(new VarIntFrameDecoder())
+        .addLast(new LimboConnection(this));
+  }
+
+  /**
+   * Loads the packet mappings and encodes the newest protocol, so that the first player to join
+   * does not have to wait for it.
+   */
+  public static void warmUp() {
+    int newest = PacketRegistry.latestProtocol();
+    ProtocolSnapshot.of(newest).warmUp(newest);
+  }
+
+  /** Players in the limbo, not counting connections that are still logging in. */
   public int connectionCount() {
-    return connections.size();
-  }
-
-  UUID sessionId() {
-    return sessionId;
+    return players.get();
   }
 
   public LimboSettings settings() {
     return settings;
   }
 
-  /** Shared logger for pipeline handlers; the platform provides the slf4j backend. */
-  static Logger log() {
-    return LoggerFactory.getLogger("nexauth-limbo");
+  /** Takes a player slot, or returns false when the limbo is full. */
+  boolean tryJoin() {
+    int max = settings.maxPlayers();
+    if (max <= 0) {
+      players.incrementAndGet();
+      return true;
+    }
+    return players.getAndUpdate(count -> count < max ? count + 1 : count) < max;
   }
 
-  void add(LimboConnection c) {
-    connections.add(c);
+  void leave() {
+    players.decrementAndGet();
   }
 
-  void remove(LimboConnection c) {
-    connections.remove(c);
-  }
-
-  Set<LimboConnection> connections() {
-    return Collections.unmodifiableSet(connections);
+  /** Stops listening and closes every connection. */
+  @Override
+  public void close() {
+    channels.close().awaitUninterruptibly(3, TimeUnit.SECONDS);
+    if (ownsTransport) {
+      transport.close();
+    }
   }
 }

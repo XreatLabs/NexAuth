@@ -17,6 +17,7 @@ import dev.samstevens.totp.secret.SecretGenerator;
 import dev.samstevens.totp.time.SystemTimeProvider;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.util.Locale;
 import javax.imageio.ImageIO;
 import xyz.xreatlabs.nexauth.api.database.User;
 import xyz.xreatlabs.nexauth.api.totp.TOTPData;
@@ -69,8 +70,13 @@ public class AuthenticTOTPProvider implements TOTPProvider {
     }
   }
 
+  /** Codes have six digits; as a number they lose their leading zeros. */
+  static String formatCode(int code) {
+    return String.format(Locale.ROOT, "%06d", code);
+  }
+
   @Override
   public boolean verify(Integer code, String secret) {
-    return verifier.isValidCode(secret, code.toString());
+    return verifier.isValidCode(secret, formatCode(code));
   }
 }

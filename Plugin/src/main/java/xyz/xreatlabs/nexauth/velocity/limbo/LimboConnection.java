@@ -7,437 +7,326 @@
 package xyz.xreatlabs.nexauth.velocity.limbo;
 
 import io.netty.buffer.ByteBuf;
-import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.handler.codec.DecoderException;
-import io.netty.util.concurrent.ScheduledFuture;
-import java.io.IOException;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
-import java.util.List;
-import java.util.UUID;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
- * Per-connection state machine: handshake → status/login → configuration → play. Receives whole
- * de-framed packets (leading varint packet id still in the buffer), resolves ids via {@link
- * PacketRegistry} and writes framed outbound packets.
+ * Walks one client from handshake to play and then keeps it alive. Everything but the forwarding
+ * exchange, disconnects and keepalives comes ready-made from {@link ProtocolSnapshot}.
+ *
+ * <p>Every phase reacts to exactly the packet that ends it. Anything else is ignored, including a
+ * repeated or early packet, so a client can neither skip the forwarding check nor have the
+ * registries sent to it twice.
  */
-public final class LimboConnection extends SimpleChannelInboundHandler<ByteBuf> {
+final class LimboConnection extends SimpleChannelInboundHandler<ByteBuf> {
 
-  private static final String LIMBO_USERNAME = "NexAuth";
+  private static final int INTENT_STATUS = 1;
+  private static final int INTENT_LOGIN = 2;
+  private static final int INTENT_TRANSFER = 3;
+
+  /** First protocol (1.13) with login plugin messages, which modern forwarding is built on. */
+  private static final int LOGIN_PLUGIN_PROTOCOL = 393;
+
+  private enum Phase {
+    HANDSHAKE(PacketRegistry.State.HANDSHAKE),
+    STATUS(PacketRegistry.State.STATUS),
+    LOGIN_START(PacketRegistry.State.LOGIN),
+    FORWARDING(PacketRegistry.State.LOGIN),
+    LOGIN_ACKNOWLEDGE(PacketRegistry.State.LOGIN),
+    KNOWN_PACKS(PacketRegistry.State.CONFIGURATION),
+    FINISH_CONFIGURATION(PacketRegistry.State.CONFIGURATION),
+    /** From here on nothing the client sends is of interest. */
+    PLAY(null),
+    CLOSING(null);
+
+    /** How to read incoming packets, or null to ignore them. */
+    private final PacketRegistry.State state;
+
+    Phase(PacketRegistry.State state) {
+      this.state = state;
+    }
+  }
 
   private final LimboServer server;
-  private final UUID uuid = Forwarding.offlineUuid(LIMBO_USERNAME);
-  private final int teleportId = ThreadLocalRandom.current().nextInt();
 
-  /**
-   * Inbound resolution state. Mirrors the vendored decoder: stays LOGIN until login_acknowledged
-   * arrives, even though outbound packets already use CONFIGURATION ids by then.
-   */
-  private PacketRegistry.State readState = PacketRegistry.State.HANDSHAKE;
-
-  /** Outbound resolution state; jumps to CONFIGURATION right after login success (≥764). */
-  private PacketRegistry.State writeState = PacketRegistry.State.HANDSHAKE;
-
+  private Phase phase = Phase.HANDSHAKE;
   private int protocol;
-  private InetSocketAddress address;
-  private UUID profileUuid;
-  private String username;
-  private int velocityLoginMessageId = -1;
-  private ScheduledFuture<?> keepAliveTask;
-  private RegistryData registryData;
-  private ChannelHandlerContext handlerContext;
+  private int forwardingMessageId;
+  private boolean counted;
+  private Future<?> keepAlive;
 
-  public LimboConnection(LimboServer server) {
+  LimboConnection(LimboServer server) {
     this.server = server;
   }
 
   @Override
-  public void handlerAdded(ChannelHandlerContext ctx) throws Exception {
-    handlerContext = ctx;
-    if (address == null) {
-      address = remoteAddress(ctx);
+  protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
+    if (phase.state == null) {
+      return;
     }
-    super.handlerAdded(ctx);
-  }
-
-  @Override
-  public void channelActive(ChannelHandlerContext ctx) throws Exception {
-    handlerContext = ctx;
-    address = remoteAddress(ctx);
-    super.channelActive(ctx);
-  }
-
-  private static InetSocketAddress remoteAddress(ChannelHandlerContext ctx) {
-    return ctx.channel().remoteAddress() instanceof InetSocketAddress inet
-        ? inet
-        : new InetSocketAddress(0);
-  }
-
-  @Override
-  protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) throws Exception {
-    int packetId = Buf.readVarInt(msg);
-    PacketRegistry.In packet = PacketRegistry.resolve(readState, protocol, packetId);
+    PacketRegistry.In packet = PacketRegistry.resolve(phase.state, protocol, Buf.readVarInt(msg));
     if (packet == null) {
-      return; // unknown packet for this state/version: ignore, like the vendored decoder
+      return;
     }
 
-    switch (packet) {
-      case HANDSHAKE_INTENT -> handleHandshake(ctx, msg);
-      case STATUS_REQUEST -> handleStatusRequest(ctx);
-      case STATUS_PING -> handleStatusPing(ctx, msg);
-      case LOGIN_START -> handleLoginStart(ctx, msg);
-      case LOGIN_PLUGIN_RESPONSE -> handleLoginPluginResponse(ctx, msg);
-      case LOGIN_ACKNOWLEDGED -> handleLoginAcknowledged(ctx);
-      case KNOWN_PACKS -> handleKnownPacks(ctx);
-      case FINISH_CONFIGURATION_ACK -> spawnPlayer(ctx);
-      case KEEP_ALIVE -> {
-        // responses are decoded but never validated, matching the vendored limbo
+    switch (phase) {
+      case HANDSHAKE -> onHandshake(ctx, msg);
+      case STATUS -> {
+        if (packet == PacketRegistry.In.STATUS_REQUEST) {
+          onStatusRequest(ctx);
+        } else if (packet == PacketRegistry.In.STATUS_PING) {
+          onStatusPing(ctx, msg);
+        }
       }
+      case LOGIN_START -> {
+        if (packet == PacketRegistry.In.LOGIN_START) {
+          onLoginStart(ctx);
+        }
+      }
+      case FORWARDING -> {
+        if (packet == PacketRegistry.In.LOGIN_PLUGIN_RESPONSE) {
+          onForwardingResponse(ctx, msg);
+        }
+      }
+      case LOGIN_ACKNOWLEDGE -> {
+        if (packet == PacketRegistry.In.LOGIN_ACKNOWLEDGED) {
+          onLoginAcknowledged(ctx);
+        }
+      }
+      case KNOWN_PACKS -> {
+        if (packet == PacketRegistry.In.KNOWN_PACKS) {
+          phase = Phase.FINISH_CONFIGURATION;
+          boolean known = KnownPacks.readConfirmation(msg, protocol);
+          write(ctx, snapshot().registries(known));
+        }
+      }
+      case FINISH_CONFIGURATION -> {
+        if (packet == PacketRegistry.In.FINISH_CONFIGURATION_ACK) {
+          spawn(ctx);
+        }
+      }
+      default -> throw new IllegalStateException("Unhandled phase " + phase);
     }
   }
 
-  private void handleHandshake(ChannelHandlerContext ctx, ByteBuf msg) {
+  private void onHandshake(ChannelHandlerContext ctx, ByteBuf msg) {
     if (msg.readableBytes() < 4) {
       // Too short to carry protocol + empty host + port + intent: not a Minecraft handshake.
       throw new DecoderException("Malformed handshake: " + msg.readableBytes() + " bytes");
     }
     protocol = Buf.readVarInt(msg);
     String host = Buf.readString(msg, 32767);
-    msg.readUnsignedShort(); // port
-    int nextState = Buf.readVarInt(msg);
+    msg.skipBytes(Short.BYTES); // port
+    int intent = Buf.readVarInt(msg);
 
-    PacketRegistry.State target =
-        nextState == 1 ? PacketRegistry.State.STATUS : PacketRegistry.State.LOGIN;
-    readState = target;
-    writeState = target;
-
-    Forwarding.Mode mode = server.settings().forwardingMode();
-    if (mode == Forwarding.Mode.LEGACY) {
-      Forwarding.LegacyHost split = Forwarding.splitLegacy(host);
-      if (split == null) {
-        disconnectLogin("You've enabled player info forwarding. You need to connect with proxy");
-        return;
+    switch (intent) {
+      case INTENT_STATUS -> phase = Phase.STATUS;
+      case INTENT_LOGIN, INTENT_TRANSFER -> {
+        phase = Phase.LOGIN_START;
+        verifyForwardedHost(ctx, host);
       }
-      address = new InetSocketAddress(split.host(), address.getPort());
-      profileUuid = split.uuid();
-    } else if (mode == Forwarding.Mode.BUNGEEGUARD) {
-      Forwarding.Profile profile = Forwarding.verifyBungeeGuard(host, bungeeGuardTokens());
-      if (profile == null) {
-        disconnectLogin("Invalid BungeeGuard token or handshake format");
-        return;
-      }
-      address = new InetSocketAddress(profile.address(), address.getPort());
-      profileUuid = profile.uuid();
+      default -> throw new DecoderException("Unknown handshake intent: " + intent);
     }
   }
 
-  private List<String> bungeeGuardTokens() {
-    byte[] secret = server.settings().forwardingSecret();
-    if (secret == null) {
-      return List.of();
+  /** The two forwarding modes that carry the player's data in the handshake's host field. */
+  private void verifyForwardedHost(ChannelHandlerContext ctx, String host) {
+    switch (server.settings().forwardingMode()) {
+      case LEGACY -> {
+        if (Forwarding.splitLegacy(host) == null) {
+          disconnect(ctx, "You've enabled player info forwarding. You need to connect with proxy");
+        }
+      }
+      case BUNGEEGUARD -> {
+        if (Forwarding.verifyBungeeGuard(host, server.settings().forwardingSecret()) == null) {
+          disconnect(ctx, "Invalid BungeeGuard token or handshake format");
+        }
+      }
+      case NONE, MODERN -> {}
     }
-    return List.of(new String(secret, StandardCharsets.UTF_8));
   }
 
-  private void handleStatusRequest(ChannelHandlerContext ctx) {
-    Forwarding.Mode mode = server.settings().forwardingMode();
-    int advertised = mode == Forwarding.Mode.NONE ? protocol : PacketRegistry.latestProtocol();
+  private void onStatusRequest(ChannelHandlerContext ctx) {
+    var settings = server.settings();
+    int advertised =
+        settings.forwardingMode() == Forwarding.Mode.NONE
+            ? protocol
+            : PacketRegistry.latestProtocol();
     write(
         ctx,
-        PacketRegistry.Out.STATUS_RESPONSE,
-        (buf, p) ->
-            new PacketStatusResponse(
-                    "NexAuth",
+        encode(
+            ctx,
+            PacketRegistry.Out.STATUS_RESPONSE,
+            buf ->
+                LimboPackets.statusResponse(
+                    buf,
                     advertised,
-                    server.settings().maxPlayers(),
+                    settings.maxPlayers(),
                     server.connectionCount(),
-                    server.settings().motd())
-                .write(buf, p));
+                    settings.motd())));
   }
 
-  private void handleStatusPing(ChannelHandlerContext ctx, ByteBuf msg) {
+  private void onStatusPing(ChannelHandlerContext ctx, ByteBuf msg) {
     long payload = msg.readLong();
-    writeAndClose(
-        ctx,
-        PacketRegistry.Out.STATUS_PONG,
-        (buf, p) -> new PacketStatusPong(payload).write(buf, p));
+    writeAndClose(ctx, encode(ctx, PacketRegistry.Out.STATUS_PONG, buf -> buf.writeLong(payload)));
   }
 
-  private void handleLoginStart(ChannelHandlerContext ctx, ByteBuf msg) {
-    if (server.settings().maxPlayers() > 0
-        && server.connectionCount() >= server.settings().maxPlayers()) {
-      disconnectLogin("Too many players connected");
-      return;
-    }
-
+  private void onLoginStart(ChannelHandlerContext ctx) {
     if (!PacketRegistry.supported(protocol)) {
-      disconnectLogin("Unsupported client version");
+      disconnect(ctx, "Unsupported client version");
       return;
     }
 
     if (server.settings().forwardingMode() == Forwarding.Mode.MODERN) {
-      velocityLoginMessageId = ThreadLocalRandom.current().nextInt(0, Integer.MAX_VALUE);
-      int id = velocityLoginMessageId;
+      if (protocol < LOGIN_PLUGIN_PROTOCOL) {
+        disconnect(ctx, "Modern player info forwarding requires Minecraft 1.13 or newer");
+        return;
+      }
+      phase = Phase.FORWARDING;
+      forwardingMessageId = ThreadLocalRandom.current().nextInt(Integer.MAX_VALUE);
       write(
           ctx,
-          PacketRegistry.Out.LOGIN_PLUGIN_REQUEST,
-          (buf, p) -> new PacketLoginPluginRequest(id).write(buf, p));
+          encode(
+              ctx,
+              PacketRegistry.Out.LOGIN_PLUGIN_REQUEST,
+              buf -> LimboPackets.forwardingRequest(buf, forwardingMessageId)));
       return;
     }
 
-    username = Buf.readString(msg, 256);
-    profileUuid = Forwarding.offlineUuid(username);
-    fireLoginSuccess(ctx);
+    completeLogin(ctx);
   }
 
-  private void handleLoginPluginResponse(ChannelHandlerContext ctx, ByteBuf msg) {
-    if (server.settings().forwardingMode() != Forwarding.Mode.MODERN) {
+  private void onForwardingResponse(ChannelHandlerContext ctx, ByteBuf msg) {
+    if (Buf.readVarInt(msg) != forwardingMessageId) {
       return;
     }
-
-    int messageId = Buf.readVarInt(msg);
-    if (messageId != velocityLoginMessageId) {
-      return;
-    }
-
     if (!msg.readBoolean() || !msg.isReadable()) {
-      disconnectLogin("You need to connect with Velocity");
+      disconnect(ctx, "You need to connect with Velocity");
       return;
     }
-
-    Forwarding.Profile profile = Forwarding.verifyModern(msg, server.settings().forwardingSecret());
-    if (profile == null) {
-      disconnectLogin("Can't verify forwarded player info");
+    if (Forwarding.verifyModern(msg, server.settings().forwardingSecret()) == null) {
+      disconnect(ctx, "Can't verify forwarded player info");
       return;
     }
-
-    address = new InetSocketAddress(profile.address(), address.getPort());
-    profileUuid = profile.uuid();
-    username = profile.username();
-    fireLoginSuccess(ctx);
+    completeLogin(ctx);
   }
 
-  private void fireLoginSuccess(ChannelHandlerContext ctx) {
-    if (server.settings().forwardingMode() == Forwarding.Mode.MODERN
-        && velocityLoginMessageId == -1) {
-      disconnectLogin("You need to connect with Velocity");
+  private void completeLogin(ChannelHandlerContext ctx) {
+    if (!server.tryJoin()) {
+      disconnect(ctx, "Too many players connected");
+      return;
+    }
+    counted = true;
+
+    if (protocol >= PacketRegistry.CONFIGURATION_PROTOCOL) {
+      phase = Phase.LOGIN_ACKNOWLEDGE;
+      write(ctx, snapshot().loginSuccess());
       return;
     }
 
-    write(
-        ctx,
-        PacketRegistry.Out.LOGIN_SUCCESS,
-        (buf, p) -> new PacketLoginSuccess(uuid, LIMBO_USERNAME, server.sessionId()).write(buf, p));
-    server.add(this);
-
-    if (protocol >= 764) {
-      // Outbound switches immediately; inbound stays LOGIN until login_acknowledged.
-      writeState = PacketRegistry.State.CONFIGURATION;
-      return;
-    }
-
-    spawnPlayer(ctx);
-  }
-
-  private void handleLoginAcknowledged(ChannelHandlerContext ctx) {
-    readState = PacketRegistry.State.CONFIGURATION;
-    writeState = PacketRegistry.State.CONFIGURATION;
-    RegistryData data = registryData();
-
-    if (protocol >= 766) {
-      write(
-          ctx,
-          PacketRegistry.Out.SELECT_KNOWN_PACKS,
-          (buf, p) -> new PacketSelectKnownPacks(displayName(protocol)).write(buf, p));
-      return;
-    }
-
-    write(
-        ctx,
-        PacketRegistry.Out.REGISTRY_DATA,
-        (buf, p) -> new PacketRegistryData(data, protocol).writeWhole(buf, p));
-    write(ctx, PacketRegistry.Out.FINISH_CONFIGURATION, new PacketFinishConfiguration()::write);
-  }
-
-  private void handleKnownPacks(ChannelHandlerContext ctx) {
-    // Client's pack selection is decoded but ignored (vanilla-only offer).
-    RegistryData data = registryData();
-    java.util.Set<String> registryTypes = data.codecConfigurationModern(protocol).keySet();
-    for (String registryType : registryTypes) {
-      write(
-          ctx,
-          PacketRegistry.Out.REGISTRY_DATA,
-          (buf, p) -> new PacketRegistryData(data, protocol).writeRegistry(buf, registryType));
-    }
-    write(ctx, PacketRegistry.Out.UPDATE_TAGS, new PacketUpdateTags(data, protocol)::write);
-    write(ctx, PacketRegistry.Out.FINISH_CONFIGURATION, new PacketFinishConfiguration()::write);
-  }
-
-  private void spawnPlayer(ChannelHandlerContext ctx) {
-    readState = PacketRegistry.State.PLAY;
-    writeState = PacketRegistry.State.PLAY;
-
-    Runnable burst =
-        () -> {
-          if (ctx.channel().isActive()) {
-            write(
-                ctx,
-                PacketRegistry.Out.JOIN_GAME,
-                (buf, p) -> new JoinGameData(registryData()).write(buf, p));
-            write(ctx, PacketRegistry.Out.PLAYER_ABILITIES, new PacketPlayerAbilities()::write);
-            write(
-                ctx,
-                PacketRegistry.Out.POSITION_LOOK,
-                (buf, p) -> new PacketPositionLook(teleportId, protocol < 107).write(buf, p));
-            if (protocol >= 761) {
-              write(
-                  ctx,
-                  PacketRegistry.Out.SPAWN_POSITION,
-                  (buf, p) -> new PacketSpawnPosition(JoinGameData.DIMENSION_NAME).write(buf, p));
-            }
-            if (protocol == 754) {
-              write(
-                  ctx,
-                  PacketRegistry.Out.PLAYER_INFO,
-                  (buf, p) -> new PacketPlayerInfo(uuid, LIMBO_USERNAME, 2).write(buf, p));
-            }
-            if (protocol >= 393) {
-              write(ctx, PacketRegistry.Out.DECLARE_COMMANDS, new PacketDeclareCommands()::write);
-            }
-            if (protocol >= 765) {
-              write(
-                  ctx,
-                  PacketRegistry.Out.START_WAITING_CHUNKS,
-                  new PacketStartWaitingChunks()::write);
-              for (int x = -1; x <= 1; x++) {
-                for (int z = -1; z <= 1; z++) {
-                  final int chunkX = x;
-                  final int chunkZ = z;
-                  write(
-                      ctx,
-                      PacketRegistry.Out.CHUNK_DATA,
-                      (buf, p) -> new PacketEmptyChunk(chunkX, chunkZ).write(buf, p));
-                }
-              }
-            }
-            sendKeepAlive(ctx);
-            keepAliveTask =
-                ctx.executor()
-                    .scheduleAtFixedRate(
-                        () -> sendKeepAlive(ctx),
-                        server.settings().keepAliveIntervalSeconds(),
-                        server.settings().keepAliveIntervalSeconds(),
-                        TimeUnit.SECONDS);
-          }
-        };
-
+    phase = Phase.PLAY;
     if (protocol <= 5) {
-      ctx.executor().schedule(burst, 100, TimeUnit.MILLISECONDS);
+      // 1.7 clients need a moment to switch states before they can read play packets.
+      write(ctx, snapshot().loginSuccess());
+      ctx.executor().schedule(() -> spawn(ctx), 100, TimeUnit.MILLISECONDS);
     } else {
-      burst.run();
+      ctx.write(snapshot().loginSuccess(), ctx.voidPromise());
+      spawn(ctx);
     }
   }
 
+  private void onLoginAcknowledged(ChannelHandlerContext ctx) {
+    phase =
+        protocol >= PacketRegistry.KNOWN_PACKS_PROTOCOL
+            ? Phase.KNOWN_PACKS
+            : Phase.FINISH_CONFIGURATION;
+    write(ctx, snapshot().configuration());
+  }
+
+  private void spawn(ChannelHandlerContext ctx) {
+    if (!ctx.channel().isActive()) {
+      return;
+    }
+    phase = Phase.PLAY;
+    // Nothing a playing client sends matters here, so stop spending time on taking it apart.
+    if (ctx.pipeline().get(VarIntFrameDecoder.class) != null) {
+      ctx.pipeline().remove(VarIntFrameDecoder.class);
+    }
+
+    ctx.write(snapshot().spawn(), ctx.voidPromise());
+    sendKeepAlive(ctx);
+    int interval = server.settings().keepAliveIntervalSeconds();
+    keepAlive =
+        ctx.executor()
+            .scheduleAtFixedRate(() -> sendKeepAlive(ctx), interval, interval, TimeUnit.SECONDS);
+  }
+
+  /**
+   * Answers are not checked: the proxy already matches them, and the read timeout closes the
+   * connection of a client that stops sending anything.
+   */
   private void sendKeepAlive(ChannelHandlerContext ctx) {
-    if (writeState == PacketRegistry.State.PLAY) {
-      long id = ThreadLocalRandom.current().nextLong();
-      write(ctx, PacketRegistry.Out.KEEP_ALIVE, (buf, p) -> new PacketKeepAlive(id).write(buf, p));
-    }
+    long id = ThreadLocalRandom.current().nextLong();
+    write(
+        ctx,
+        encode(
+            ctx, PacketRegistry.Out.KEEP_ALIVE, buf -> LimboPackets.keepAlive(buf, protocol, id)));
   }
 
-  private void disconnectLogin(String reason) {
-    if (writeState != PacketRegistry.State.LOGIN || handlerContext == null) {
-      return;
-    }
+  /** Only possible while logging in; the limbo has no reason to disconnect anyone later. */
+  private void disconnect(ChannelHandlerContext ctx, String reason) {
+    phase = Phase.CLOSING;
     writeAndClose(
-        handlerContext,
-        PacketRegistry.Out.LOGIN_DISCONNECT,
-        (buf, p) -> new PacketDisconnect(reason).write(buf, p));
+        ctx,
+        encode(
+            ctx,
+            PacketRegistry.Out.LOGIN_DISCONNECT,
+            buf -> LimboPackets.loginDisconnect(buf, reason)));
   }
 
-  private interface Writer {
-    void write(ByteBuf buf, int protocol);
+  private ProtocolSnapshot snapshot() {
+    return ProtocolSnapshot.of(protocol);
   }
 
-  private void write(ChannelHandlerContext ctx, PacketRegistry.Out packet, Writer payload) {
-    int id = PacketRegistry.id(packet, protocol);
-    if (id < 0 || !ctx.channel().isActive()) {
-      return; // no mapping for this protocol: do not send (see PacketRegistry javadoc)
+  private ByteBuf encode(
+      ChannelHandlerContext ctx, PacketRegistry.Out packet, Consumer<ByteBuf> body) {
+    return PacketFrames.encode(ctx.alloc(), packet, protocol, body);
+  }
+
+  private static void write(ChannelHandlerContext ctx, ByteBuf frames) {
+    if (frames != null) {
+      ctx.writeAndFlush(frames, ctx.voidPromise());
     }
-    ByteBuf buf = Unpooled.buffer();
-    Buf.writeVarInt(buf, id);
-    payload.write(buf, protocol);
-    ctx.writeAndFlush(buf, ctx.voidPromise());
   }
 
-  private void writeAndClose(ChannelHandlerContext ctx, PacketRegistry.Out packet, Writer payload) {
-    int id = PacketRegistry.id(packet, protocol);
-    if (id < 0 || !ctx.channel().isActive()) {
-      return;
-    }
-    ByteBuf buf = Unpooled.buffer();
-    Buf.writeVarInt(buf, id);
-    payload.write(buf, protocol);
-    ctx.writeAndFlush(buf).addListener(ChannelFutureListener.CLOSE);
+  private static void writeAndClose(ChannelHandlerContext ctx, ByteBuf frame) {
+    ctx.writeAndFlush(frame).addListener(ChannelFutureListener.CLOSE);
   }
 
   @Override
   public void channelInactive(ChannelHandlerContext ctx) throws Exception {
-    if (keepAliveTask != null) {
-      keepAliveTask.cancel(true);
-      keepAliveTask = null;
+    if (keepAlive != null) {
+      keepAlive.cancel(false);
+      keepAlive = null;
     }
-    if (writeState == PacketRegistry.State.PLAY
-        || writeState == PacketRegistry.State.CONFIGURATION) {
-      server.remove(this);
+    if (counted) {
+      counted = false;
+      server.leave();
     }
     super.channelInactive(ctx);
   }
 
   @Override
   public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
-    // Never silent: a decode/payload error must be visible, or malformed clients look like
-    // a mapping failure (zero-byte close) and become undiagnosable from the outside.
-    LimboServer.log()
-        .debug(
-            "Closing limbo connection {} after pipeline error",
-            ctx.channel().remoteAddress(),
-            cause);
+    // Never silent: without this, a malformed client is indistinguishable from a wrong packet id.
+    LimboServer.LOGGER.debug(
+        "Closing limbo connection {} in phase {}", ctx.channel().remoteAddress(), phase, cause);
     ctx.close();
-  }
-
-  private RegistryData registryData() {
-    if (registryData == null) {
-      try {
-        registryData = RegistryData.get();
-      } catch (IOException e) {
-        throw new IllegalStateException("Cannot load dimension registry data", e);
-      }
-    }
-    return registryData;
-  }
-
-  private static String displayName(int protocol) {
-    return switch (protocol) {
-      case 766 -> "1.20.5";
-      case 767 -> "1.21";
-      case 768 -> "1.21.2";
-      case 769 -> "1.21.4";
-      case 770 -> "1.21.5";
-      case 771 -> "1.21.6";
-      case 772 -> "1.21.7";
-      case 773 -> "1.21.9";
-      case 774 -> "1.21.11";
-      case 775 -> "26.1";
-      case 776 -> "26.2";
-      case 777 -> "26.3";
-      case 778 -> "26.4";
-      default -> "26.4.1";
-    };
   }
 }

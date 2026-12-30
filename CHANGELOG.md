@@ -6,6 +6,32 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0
 
 ## [Unreleased]
 
+### Added
+- `limbo-max-players` limits how many players the embedded limbo holds at once (default 0, no limit).
+- Message `kick-internal-error`, shown when a player's account cannot be loaded.
+
+### Changed
+- Settings and messages now use `config.toml` and `messages.toml`. Replacing the jar and restarting imports existing HOCON files automatically, retaining the originals. Later updates fill in missing defaults and back up TOML before rewriting it.
+- `/nexauth reload` validates settings and messages together. A failed reload keeps the last working pair. The change summary now covers database connector settings and hides JDBC URLs.
+- Rewrote the embedded Velocity limbo. Packets are encoded once per protocol and shared by all players, and vanilla registry data is left out for clients that already have it. In a local benchmark, a 26.4.1 join took about 0.3 ms of CPU instead of 4 ms.
+- The limbo listens on the loopback address only. `limbo-port-range` tries ports until one is free.
+- Failed logins count per account and IP address, so rejoining no longer lifts a lockout or backoff, and guessing in `/changepassword`, `/premium` and `/setemail` counts as well. `max-login-attempts` still counts per connection.
+- Players with 2FA need their code even when Protocolize is missing. Before, the code was silently not asked for.
+- Mail uses implicit TLS on port 465 and requires STARTTLS on other ports with TLS, and checks the server's certificate name.
+- Last-server updates, password hashing and database work run on a bounded pool, and nicknames and IP addresses are looked up through an index. Importing users from another plugin is much faster.
+- `/nexauth reload` hides passwords and secrets in the differences it shows.
+
+### Fixed
+- A database or Mojang failure while joining no longer lets a player through as if they were new: they are kicked with a message.
+- The new owner of a renamed premium name could be given the previous owner's account.
+- MySQL 8 could not be used with its default authentication. It works for databases on the same machine now; for others, the log says which option to add to `jdbc-url`.
+- With SQLite and PostgreSQL, two accounts whose names differ only in case can no longer both be registered.
+- A server that has just come up is noticed before a player is kicked for lack of a lobby, and the backend's own reason is shown and logged when it refuses a player.
+- Kicking a player for too many wrong 2FA codes failed because the message did not exist.
+- 2FA codes starting with 0 were refused.
+- A configuration file without a `revision` crashed the plugin.
+- Paper: unauthorized players could still take part in several events, and the hidden inventory leaked through newer packets.
+
 ## [0.0.1-beta5] - 2026-12-26
 
 ### Added

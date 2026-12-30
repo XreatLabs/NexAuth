@@ -6,16 +6,14 @@
 
 package xyz.xreatlabs.nexauth.velocity.limbo;
 
-import com.grack.nanojson.JsonArray;
-import com.grack.nanojson.JsonObject;
-import com.grack.nanojson.JsonParser;
-import com.grack.nanojson.JsonParserException;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
 import io.netty.buffer.ByteBuf;
 import java.nio.charset.StandardCharsets;
 import java.security.InvalidKeyException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.List;
 import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -44,7 +42,7 @@ public final class Forwarding {
    * 32-byte signature starts at the current reader index and the signed body follows it.
    */
   public static Profile verifyModern(ByteBuf data, byte[] secret) {
-    if (data.readableBytes() < 32) {
+    if (data.readableBytes() < 32 || secret == null || secret.length == 0) {
       return null;
     }
 
@@ -78,53 +76,63 @@ public final class Forwarding {
     return new Profile(address, uuid, username);
   }
 
-  /**
-   * Splits a LEGACY forwarding host. Returns remote host + uuid on 3-or-4 part splits, null
-   * otherwise. The caller keeps the original host when null is returned.
-   */
+  /** Player address and UUID taken from a LEGACY handshake host. */
   public record LegacyHost(String host, UUID uuid) {}
 
+  /** Splits a LEGACY forwarding host, or returns null when it does not come from a proxy. */
   public static LegacyHost splitLegacy(String handshakeHost) {
     String[] split = handshakeHost.split("\00");
     if (split.length != 3 && split.length != 4) {
       return null;
     }
-    return new LegacyHost(split[1], uuidFromString(split[2]));
+    UUID uuid = parseUuid(split[2]);
+    return uuid == null ? null : new LegacyHost(split[1], uuid);
   }
 
   /**
    * Verifies a BUNGEEGUARD handshake host: {@code host\0address\0uuid\0json-properties}. Returns
-   * the profile when the {@code bungeeguard-token} property matches, null otherwise.
+   * the profile when the {@code bungeeguard-token} property matches the token, null otherwise.
    */
-  public static Profile verifyBungeeGuard(String handshakeHost, List<String> tokens) {
+  public static Profile verifyBungeeGuard(String handshakeHost, byte[] token) {
     String[] split = handshakeHost.split("\00");
-    if (split.length != 4) {
+    if (split.length != 4 || token == null || token.length == 0) {
       return null;
     }
 
-    String address = split[1];
-    UUID uuid = uuidFromString(split[2]);
+    UUID uuid = parseUuid(split[2]);
+    String presented = bungeeGuardToken(split[3]);
+    if (uuid == null
+        || presented == null
+        || !MessageDigest.isEqual(presented.getBytes(StandardCharsets.UTF_8), token)) {
+      return null;
+    }
+    return new Profile(split[1], uuid, "");
+  }
 
-    JsonArray properties;
+  private static String bungeeGuardToken(String properties) {
     try {
-      properties = JsonParser.array().from(split[3]);
-    } catch (JsonParserException e) {
-      return null;
-    }
-
-    String token = null;
-    for (Object obj : properties) {
-      if (obj instanceof JsonObject prop && "bungeeguard-token".equals(prop.getString("name"))) {
-        token = prop.getString("value");
-        break;
+      for (JsonElement element : JsonParser.parseString(properties).getAsJsonArray()) {
+        var property = element.getAsJsonObject();
+        if (property.has("name")
+            && "bungeeguard-token".equals(property.get("name").getAsString())) {
+          return property.get("value").getAsString();
+        }
       }
+    } catch (JsonParseException
+        | IllegalStateException
+        | UnsupportedOperationException
+        | NullPointerException e) {
+      // Not the list of properties a proxy sends.
     }
+    return null;
+  }
 
-    if (token == null || !tokens.contains(token)) {
+  private static UUID parseUuid(String str) {
+    try {
+      return uuidFromString(str);
+    } catch (IllegalArgumentException e) {
       return null;
     }
-
-    return new Profile(address, uuid, "");
   }
 
   /** Offline-mode UUID as derived by a vanilla/Bukkit {@code OfflinePlayer}. */

@@ -15,6 +15,9 @@ import xyz.xreatlabs.nexauth.common.config.ConfigurationKeys;
 
 public class AuthenticEMailHandler implements EmailHandler {
 
+  /** Mail servers expect encryption right away on this port, and STARTTLS on all others. */
+  private static final int IMPLICIT_TLS_PORT = 465;
+
   private final AuthenticNexAuth<?, ?> plugin;
 
   public AuthenticEMailHandler(AuthenticNexAuth<?, ?> plugin) {
@@ -39,25 +42,26 @@ public class AuthenticEMailHandler implements EmailHandler {
       mail.setFrom(
           config.get(ConfigurationKeys.MAIL_EMAIL), config.get(ConfigurationKeys.MAIL_SENDER));
 
-      switch (port) {
-        case 465 -> {
-          mail.setSslSmtpPort(String.valueOf(port));
-          mail.setSSLOnConnect(false);
-        }
-        case 587 -> {
-          mail.setStartTLSEnabled(true);
-          mail.setStartTLSRequired(true);
-        }
-        default -> {
-          mail.setStartTLSEnabled(true);
-          mail.setSSLOnConnect(true);
-          mail.setSSLCheckServerIdentity(true);
-        }
+      // The password must never travel unencrypted, nor to a server that is not who it claims.
+      mail.setSSLCheckServerIdentity(true);
+      if (port == IMPLICIT_TLS_PORT) {
+        mail.setSslSmtpPort(String.valueOf(port));
+        mail.setSSLOnConnect(true);
+      } else {
+        mail.setStartTLSEnabled(true);
+        mail.setStartTLSRequired(true);
       }
 
       mail.setHtmlMsg(content);
-      Thread.currentThread().setContextClassLoader(getClass().getClassLoader());
-      mail.send();
+      // Jakarta Mail finds its implementation through the context class loader.
+      var thread = Thread.currentThread();
+      var previousLoader = thread.getContextClassLoader();
+      thread.setContextClassLoader(getClass().getClassLoader());
+      try {
+        mail.send();
+      } finally {
+        thread.setContextClassLoader(previousLoader);
+      }
     } catch (EmailException e) {
       throw new RuntimeException(e);
     }

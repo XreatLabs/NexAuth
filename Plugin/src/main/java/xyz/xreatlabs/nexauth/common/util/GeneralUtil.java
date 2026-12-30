@@ -9,8 +9,6 @@ package xyz.xreatlabs.nexauth.common.util;
 import static xyz.xreatlabs.nexauth.common.config.ConfigurationKeys.DATABASE_TYPE;
 import static xyz.xreatlabs.nexauth.common.config.ConfigurationKeys.MIGRATION_TYPE;
 
-import java.io.IOException;
-import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
@@ -21,27 +19,19 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
-import java.util.concurrent.ForkJoinPool;
 import net.kyori.adventure.text.TextComponent;
 import org.jetbrains.annotations.Nullable;
 import xyz.xreatlabs.nexauth.api.Logger;
 import xyz.xreatlabs.nexauth.api.database.ReadDatabaseProvider;
 import xyz.xreatlabs.nexauth.api.database.connector.DatabaseConnector;
 import xyz.xreatlabs.nexauth.common.AuthenticNexAuth;
-import xyz.xreatlabs.nexauth.common.command.InvalidCommandArgument;
 import xyz.xreatlabs.nexauth.common.config.ConfigurationKeys;
-import xyz.xreatlabs.nexauth.common.config.HoconPluginConfiguration;
+import xyz.xreatlabs.nexauth.common.config.PluginConfiguration;
 import xyz.xreatlabs.nexauth.common.config.key.ConfigurationKey;
 
 public class GeneralUtil {
 
-  public static final ForkJoinPool ASYNC_POOL = new ForkJoinPool(4);
-
-  public static String readInput(InputStream inputStream) throws IOException {
-    var input = new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
-    inputStream.close();
-    return input;
-  }
+  private static final SecureRandom RANDOM = new SecureRandom();
 
   public static Throwable getFurthestCause(Throwable throwable) {
     while (true) {
@@ -81,7 +71,7 @@ public class GeneralUtil {
   }
 
   public static void checkAndMigrate(
-      HoconPluginConfiguration configuration, Logger logger, AuthenticNexAuth<?, ?> plugin) {
+      PluginConfiguration configuration, Logger logger, AuthenticNexAuth<?, ?> plugin) {
     if (configuration.get(ConfigurationKeys.MIGRATION_ON_NEXT_STARTUP)) {
       logger.info("Performing migration...");
 
@@ -148,25 +138,26 @@ public class GeneralUtil {
         }
 
       } catch (Exception e) {
-        e.printStackTrace();
         logger.error(
             "An unexpected exception occurred while performing database migration, aborting"
-                + " migration");
+                + " migration",
+            e);
       }
     }
   }
 
+  /**
+   * Runs a command on the plugin's threads. The command framework reports failures; it needs the
+   * original exception, which {@link CompletableFuture#runAsync} would wrap in another one.
+   */
   public static CompletionStage<Void> runAsync(Runnable runnable) {
     var future = new CompletableFuture<Void>();
-    AuthenticNexAuth.EXECUTOR.submit(
+    AuthenticNexAuth.EXECUTOR.execute(
         () -> {
           try {
             runnable.run();
             future.complete(null);
-          } catch (InvalidCommandArgument e) {
-            future.completeExceptionally(e);
           } catch (Throwable e) {
-            e.printStackTrace();
             future.completeExceptionally(e);
           }
         });

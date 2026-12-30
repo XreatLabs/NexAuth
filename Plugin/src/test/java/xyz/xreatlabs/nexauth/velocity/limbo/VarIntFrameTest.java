@@ -10,16 +10,19 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import io.netty.buffer.UnpooledByteBufAllocator;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.DecoderException;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class VarIntFrameTest {
 
   private static ByteBuf frame(byte[] payload) {
     var out = Unpooled.buffer();
-    VarIntLengthEncoder.writeVarInt(out, payload.length);
+    Buf.writeVarInt(out, payload.length);
     out.writeBytes(payload);
     return out;
   }
@@ -59,31 +62,56 @@ class VarIntFrameTest {
     channel.finishAndReleaseAll();
   }
 
-  @Test
-  void encoderEmitsOneFramePerPacket() {
-    var channel = new EmbeddedChannel(new VarIntLengthEncoder());
-    var payload = Unpooled.wrappedBuffer(new byte[300]);
-    channel.writeOutbound(payload.copy());
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 126, 127, 300, 16382, 16383, 40000})
+  void framesPrecedeThePacketWithItsLength(int bodyLength) {
+    ByteBuf framed =
+        PacketFrames.encode(
+            UnpooledByteBufAllocator.DEFAULT,
+            PacketRegistry.Out.STATUS_PONG,
+            779,
+            buf -> buf.writeZero(bodyLength));
 
-    var framed = (ByteBuf) requireNonNull(channel.readOutbound());
-    int length = 0;
-    int shift = 0;
-    int b;
-    do {
-      b = framed.readByte();
-      length |= (b & 0x7F) << shift;
-      shift += 7;
-    } while ((b & 0x80) != 0);
-    assertEquals(300, length);
-    assertEquals(300, framed.readableBytes());
+    assertEquals(bodyLength + 1, Buf.readVarInt(framed), "length counts the id and the body");
+    assertEquals(bodyLength + 1, framed.readableBytes());
     framed.release();
-    channel.finishAndReleaseAll();
+  }
+
+  @Test
+  void packetsMissingFromAProtocolAreNotEncoded() {
+    assertNull(
+        PacketFrames.encode(
+            UnpooledByteBufAllocator.DEFAULT,
+            PacketRegistry.Out.SELECT_KNOWN_PACKS,
+            765,
+            buf -> fail("must not be written")));
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 127, 128, 16383, 16384, 2097151, 2097152, 268435455, 268435456, -1})
+  void varIntSizeMatchesWhatIsWritten(int value) {
+    var out = Unpooled.buffer();
+    Buf.writeVarInt(out, value);
+    assertEquals(out.readableBytes(), Buf.varIntBytes(value));
+    assertEquals(value, Buf.readVarInt(out));
+    out.release();
+  }
+
+  @Test
+  void stringsWithImpossibleLengthsAreRejected() {
+    for (int length : new int[] {-1, 5, 1_000_000}) {
+      var in = Unpooled.buffer();
+      Buf.writeVarInt(in, length);
+      in.writeZero(4);
+      assertThrows(DecoderException.class, () -> Buf.readString(in, 100), "length " + length);
+      in.release();
+    }
   }
 
   @Test
   void encoderProducesFiveByteVarintsForHugeValues() {
     var out = Unpooled.buffer();
-    VarIntLengthEncoder.writeVarInt(out, 0x7FFFFFFF);
+    Buf.writeVarInt(out, 0x7FFFFFFF);
     assertEquals(5, out.readableBytes(), "max int encodes as a 5-byte varint");
     assertEquals((byte) 0xFF, out.readByte());
     assertEquals((byte) 0xFF, out.readByte());
@@ -157,7 +185,7 @@ class VarIntFrameTest {
     var channel = decoderChannel();
     var wire = Unpooled.buffer();
     wire.writeZero(4); // proxy garbage prefix
-    VarIntLengthEncoder.writeVarInt(wire, 3);
+    Buf.writeVarInt(wire, 3);
     wire.writeByte(7);
     wire.writeByte(7);
     wire.writeByte(7);

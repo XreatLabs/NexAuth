@@ -88,8 +88,7 @@ public class FastLoginSQLMigrateReadProvider extends SQLMigrateReadProvider {
                           interruptedException); // Probably should not continue when interrupted
                     }
                   } else {
-                    logger.error("Cannot contact mojang to find the owner, omitting");
-                    e.printStackTrace();
+                    logger.error("Cannot contact mojang to find the owner, omitting", e);
                     break;
                   }
                 }

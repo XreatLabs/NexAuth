@@ -17,20 +17,25 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.EntityShootBowEvent;
 import org.bukkit.event.entity.EntityTargetEvent;
+import org.bukkit.event.entity.FoodLevelChangeEvent;
 import org.bukkit.event.entity.ProjectileLaunchEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.player.*;
 import xyz.xreatlabs.nexauth.api.authorization.AuthorizationProvider;
 import xyz.xreatlabs.nexauth.api.server.ServerHandler;
-import xyz.xreatlabs.nexauth.common.config.HoconPluginConfiguration;
+import xyz.xreatlabs.nexauth.common.config.PluginConfiguration;
 
 public class Blockers implements Listener {
 
   private final AuthorizationProvider<Player> authorizationProvider;
-  private final HoconPluginConfiguration configuration;
+  private final PluginConfiguration configuration;
   private final ServerHandler<Player, World> serverHandler;
 
   public Blockers(PaperNexAuth plugin) {
@@ -149,6 +154,66 @@ public class Blockers implements Listener {
   @EventHandler(priority = EventPriority.LOWEST)
   public void onClick(InventoryClickEvent event) {
     if (event.getWhoClicked() instanceof Player player) {
+      cancelIfNeeded(player, event);
+    }
+  }
+
+  @EventHandler(priority = EventPriority.LOWEST)
+  public void onDrag(InventoryDragEvent event) {
+    if (event.getWhoClicked() instanceof Player player) {
+      cancelIfNeeded(player, event);
+    }
+  }
+
+  @EventHandler(priority = EventPriority.LOWEST)
+  public void onInventoryOpen(InventoryOpenEvent event) {
+    if (event.getPlayer() instanceof Player player) {
+      cancelIfNeeded(player, event);
+    }
+  }
+
+  @EventHandler(priority = EventPriority.LOWEST)
+  public void onSwapHands(PlayerSwapHandItemsEvent event) {
+    cancelIfNeeded(event);
+  }
+
+  @EventHandler(priority = EventPriority.LOWEST)
+  public void onConsume(PlayerItemConsumeEvent event) {
+    cancelIfNeeded(event);
+  }
+
+  @EventHandler(priority = EventPriority.LOWEST)
+  public void onPickup(EntityPickupItemEvent event) {
+    if (event.getEntity() instanceof Player player) {
+      cancelIfNeeded(player, event);
+    }
+  }
+
+  @EventHandler(priority = EventPriority.LOWEST)
+  public void onInteractEntity(PlayerInteractEntityEvent event) {
+    cancelIfNeeded(event);
+  }
+
+  @EventHandler(priority = EventPriority.LOWEST)
+  public void onInteractAtEntity(PlayerInteractAtEntityEvent event) {
+    cancelIfNeeded(event);
+  }
+
+  @EventHandler(priority = EventPriority.LOWEST)
+  public void onArmorStand(PlayerArmorStandManipulateEvent event) {
+    cancelIfNeeded(event);
+  }
+
+  @EventHandler(priority = EventPriority.LOWEST)
+  public void onAttack(EntityDamageByEntityEvent event) {
+    if (event.getDamager() instanceof Player player) {
+      cancelIfNeeded(player, event);
+    }
+  }
+
+  @EventHandler(priority = EventPriority.LOWEST)
+  public void onHunger(FoodLevelChangeEvent event) {
+    if (event.getEntity() instanceof Player player) {
       cancelIfNeeded(player, event);
     }
   }

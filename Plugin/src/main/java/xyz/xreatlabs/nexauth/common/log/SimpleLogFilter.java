@@ -10,7 +10,8 @@ import java.util.logging.Filter;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 
-public class SimpleLogFilter extends LogFilter implements Filter {
+/** {@link LogFilter} for servers that log through {@code java.util.logging}. */
+public class SimpleLogFilter implements Filter {
 
   private final Filter filter;
   private final Logger logger;
@@ -24,10 +25,9 @@ public class SimpleLogFilter extends LogFilter implements Filter {
   public boolean isLoggable(LogRecord record) {
     if (filter != null && !filter.isLoggable(record)) return false;
 
-    return checkMessage(record.getMessage());
+    return LogFilter.allows(record.getMessage());
   }
 
-  @Override
   public void inject() {
     logger.setFilter(this);
   }

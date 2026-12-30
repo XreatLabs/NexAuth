@@ -94,7 +94,8 @@ public class PaperPlatformHandle implements PlatformHandle<Player, World> {
 
   @Override
   public String getIP(Player player) {
-    return player.getAddress().getAddress().getHostAddress();
+    var address = player.getAddress(); // null once the player has left
+    return address == null ? null : address.getAddress().getHostAddress();
   }
 
   @Override

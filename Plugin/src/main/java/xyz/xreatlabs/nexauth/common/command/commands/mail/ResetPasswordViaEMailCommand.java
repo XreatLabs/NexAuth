@@ -16,7 +16,6 @@ import java.util.concurrent.TimeUnit;
 import net.kyori.adventure.audience.Audience;
 import xyz.xreatlabs.nexauth.common.AuthenticNexAuth;
 import xyz.xreatlabs.nexauth.common.command.InvalidCommandArgument;
-import xyz.xreatlabs.nexauth.common.config.ConfigurationKeys;
 import xyz.xreatlabs.nexauth.common.util.GeneralUtil;
 import xyz.xreatlabs.nexauth.common.util.RateLimiter;
 
@@ -56,11 +55,7 @@ public class ResetPasswordViaEMailCommand<P> extends EMailCommand<P> {
                 plugin.getPlatformHandle().getIP(player));
             getAuthorizationProvider().getPasswordResetCache().put(uuid, token);
           } catch (Exception e) {
-            if (plugin.getConfiguration().get(ConfigurationKeys.DEBUG)) {
-              getLogger()
-                  .debug("Cannot send verification mail to " + user.getEmail() + " for " + player);
-              e.printStackTrace();
-            }
+            getLogger().error("Could not send a mail for " + user.getLastNickname(), e);
             throw new InvalidCommandArgument(getMessage("error-mail-not-sent"));
           }
 

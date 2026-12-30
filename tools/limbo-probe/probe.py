@@ -69,8 +69,15 @@ def prepare(version):
 
 def probe(version, port, command):
     classpath, packets = prepare(version)
+    # A client without the vanilla data pack makes the limbo send its registries in full.
+    modes = ["core"] if command else ["core", "none"]
+    return all([join(version, port, command, classpath, packets, packs) for packs in modes])
+
+
+def join(version, port, command, classpath, packets, packs):
     name = f"Probe{random.randrange(10**8)}"
-    args = ["java", "-cp", classpath, "Probe", str(port), packets, name]
+    args = ["java", f"-Dprobe.packs={packs}", "-cp", classpath]
+    args += ["Probe", str(port), packets, name]
     if command:
         args.append(command)
     result = subprocess.run(args, cwd=CACHE, capture_output=True, text=True, timeout=120)
@@ -79,7 +86,7 @@ def probe(version, port, command):
         for line in result.stdout.splitlines()
         if not line.startswith(("[", "SLF4J", "chat "))
     ]
-    print(f"== {version}\n" + "\n".join(lines))
+    print(f"== {version} (known packs: {packs})\n" + "\n".join(lines))
     return result.returncode == 0
 
 

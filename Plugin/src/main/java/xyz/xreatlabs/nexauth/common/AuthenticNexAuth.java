@@ -12,11 +12,13 @@ import co.aikar.commands.CommandIssuer;
 import co.aikar.commands.CommandManager;
 import com.google.common.collect.HashMultimap;
 import com.google.common.collect.Multimap;
+import com.google.common.collect.Multimaps;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import java.io.*;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.sql.Timestamp;
@@ -24,7 +26,11 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import net.kyori.adventure.audience.Audience;
 import org.bstats.charts.CustomChart;
 import org.jetbrains.annotations.Nullable;
@@ -51,8 +57,8 @@ import xyz.xreatlabs.nexauth.api.util.ThrowableFunction;
 import xyz.xreatlabs.nexauth.common.authorization.AuthenticAuthorizationProvider;
 import xyz.xreatlabs.nexauth.common.command.CommandProvider;
 import xyz.xreatlabs.nexauth.common.command.InvalidCommandArgument;
-import xyz.xreatlabs.nexauth.common.config.HoconMessages;
-import xyz.xreatlabs.nexauth.common.config.HoconPluginConfiguration;
+import xyz.xreatlabs.nexauth.common.config.PluginConfiguration;
+import xyz.xreatlabs.nexauth.common.config.PluginMessages;
 import xyz.xreatlabs.nexauth.common.crypto.Argon2IDCryptoProvider;
 import xyz.xreatlabs.nexauth.common.crypto.BCrypt2ACryptoProvider;
 import xyz.xreatlabs.nexauth.common.crypto.LogITMessageDigestCryptoProvider;
@@ -83,9 +89,13 @@ import xyz.xreatlabs.nexauth.common.server.AuthenticServerHandler;
 import xyz.xreatlabs.nexauth.common.totp.AuthenticTOTPProvider;
 import xyz.xreatlabs.nexauth.common.util.AuthRuntimeGuards;
 import xyz.xreatlabs.nexauth.common.util.CancellableTask;
+import xyz.xreatlabs.nexauth.common.util.ForbiddenPasswords;
 import xyz.xreatlabs.nexauth.common.util.GeneralUtil;
 
 public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
+
+  private static final String FORBIDDEN_PASSWORDS_URL =
+      "https://raw.githubusercontent.com/Xreatlabs/NexAuth/refs/heads/master/forbidden-passwords.txt";
 
   public static final Gson GSON = new Gson();
   public static final DateTimeFormatter DATE_TIME_FORMATTER =
@@ -93,7 +103,26 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
   public static final ExecutorService EXECUTOR;
 
   static {
-    EXECUTOR = new ForkJoinPool(4);
+    // Most tasks wait for the database or Mojang, so there are more threads than processors. The
+    // limit keeps many players hashing their passwords at once from using up the memory.
+    int threads = Math.max(8, Runtime.getRuntime().availableProcessors() * 2);
+    var number = new AtomicInteger();
+    var executor =
+        new ThreadPoolExecutor(
+            threads,
+            threads,
+            30,
+            TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(),
+            runnable -> {
+              var thread = new Thread(runnable, "nexauth-worker-" + number.incrementAndGet());
+              thread.setDaemon(true);
+              // Some libraries look up their classes through it.
+              thread.setContextClassLoader(AuthenticNexAuth.class.getClassLoader());
+              return thread;
+            });
+    executor.allowCoreThreadTimeOut(true);
+    EXECUTOR = executor;
   }
 
   private final Map<String, CryptoProvider> cryptoProviders;
@@ -101,7 +130,7 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
   private final Map<Class<?>, DatabaseConnectorRegistration<?, ?>> databaseConnectors;
   private final Multimap<P, CancellableTask> cancelOnExit;
   private final PlatformHandle<P, S> platformHandle;
-  private final Set<String> forbiddenPasswords;
+  private volatile ForbiddenPasswords forbiddenPasswords = ForbiddenPasswords.empty();
   protected Logger logger;
   private AuthenticPremiumProvider premiumProvider;
   private AuthenticEventProvider<P, S> eventProvider;
@@ -111,8 +140,8 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
   private FloodgateIntegration floodgateApi;
   private LuckPermsIntegration<P, S> luckpermsApi;
   private SemanticVersion version;
-  private HoconPluginConfiguration configuration;
-  private HoconMessages messages;
+  private PluginConfiguration configuration;
+  private PluginMessages messages;
   private AuthenticAuthorizationProvider<P, S> authorizationProvider;
   private CommandProvider<P, S> commandProvider;
   private ReadWriteDatabaseProvider databaseProvider;
@@ -126,8 +155,7 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
     readProviders = new ConcurrentHashMap<>();
     databaseConnectors = new ConcurrentHashMap<>();
     platformHandle = providePlatformHandle();
-    forbiddenPasswords = new HashSet<>();
-    cancelOnExit = HashMultimap.create();
+    cancelOnExit = Multimaps.synchronizedSetMultimap(HashMultimap.create());
     authMetrics = new AuthMetrics();
   }
 
@@ -203,15 +231,8 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
 
   @Override
   public boolean validPassword(String password) {
-    var length = password.length() >= configuration.get(MINIMUM_PASSWORD_LENGTH);
-
-    if (!length) {
-      return false;
-    }
-
-    var upper = password.toUpperCase();
-
-    return !forbiddenPasswords.contains(upper);
+    return password.length() >= configuration.get(MINIMUM_PASSWORD_LENGTH)
+        && !forbiddenPasswords.contains(password);
   }
 
   @Override
@@ -297,15 +318,6 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
       // Silently ignore
     }
 
-    if (platformHandle.getPlatformIdentifier().equals("paper")) {
-      LIMBO.setDefault(List.of("limbo"));
-
-      var lobby = HashMultimap.<String, String>create();
-      lobby.put("root", "world");
-
-      LOBBY.setDefault(lobby);
-    }
-
     eventProvider = new AuthenticEventProvider<>(this);
     premiumProvider = new AuthenticPremiumProvider(this);
 
@@ -333,10 +345,10 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
     try {
       loadForbiddenPasswords();
     } catch (IOException e) {
-      e.printStackTrace();
-      logger.info(
+      logger.error(
           "An unknown exception occurred while attempting to load the forbidden passwords, this"
-              + " most likely isn't your fault");
+              + " most likely isn't your fault",
+          e);
       shutdownProxy(1);
     }
 
@@ -356,17 +368,19 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
     if (imageProjector != null) {
       if (!configuration.get(TOTP_ENABLED)) {
         imageProjector = null;
-        logger.warn("2FA is disabled in the configuration, aborting...");
+        logger.info("2FA is disabled in the configuration");
       } else {
         imageProjector.enable();
       }
     } else if (configuration.get(TOTP_ENABLED)) {
       logger.warn(
-          "2FA is enabled in the configuration, but Protocolize support is unavailable. Disabling"
-              + " 2FA-dependent features for this session.");
+          "2FA is enabled in the configuration, but Protocolize support is unavailable. Players"
+              + " cannot set it up in this session; those who already have still need their code.");
     }
 
-    totpProvider = imageProjector == null ? null : new AuthenticTOTPProvider(this);
+    // Showing the QR code needs Protocolize, checking codes does not. Without it, accounts must
+    // not become accessible with the password alone.
+    totpProvider = configuration.get(TOTP_ENABLED) ? new AuthenticTOTPProvider(this) : null;
     eMailHandler = configuration.get(MAIL_ENABLED) ? new AuthenticEMailHandler(this) : null;
 
     authorizationProvider = new AuthenticAuthorizationProvider<>(this);
@@ -477,27 +491,6 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
   }
 
   private void loadConfigs() {
-    logger.info("Loading messages...");
-
-    messages = new HoconMessages(logger);
-
-    try {
-      messages.reload(this);
-    } catch (IOException e) {
-      e.printStackTrace();
-      logger.info(
-          "An unknown exception occurred while attempting to load the messages, this most likely"
-              + " isn't your fault");
-      shutdownProxy(1);
-    } catch (CorruptedConfigurationException e) {
-      var cause = GeneralUtil.getFurthestCause(e);
-      logger.error("!! THIS IS MOST LIKELY NOT AN ERROR CAUSED BY NEXAUTH !!");
-      logger.error(
-          "!!The messages are corrupted, please look below for further clues. If you are clueless, delete the messages and a new ones will be created for you. Cause: %s: %s"
-              .formatted(cause.getClass().getSimpleName(), cause.getMessage()));
-      shutdownProxy(1);
-    }
-
     logger.info("Loading configuration...");
 
     var defaults = new ArrayList<BiHolder<Class<?>, String>>();
@@ -509,38 +502,17 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
           new BiHolder<>(value.configClass(), "migration.old-database." + value.id() + "."));
     }
 
-    configuration = new HoconPluginConfiguration(logger, defaults);
-
+    configuration = new PluginConfiguration(this, defaults);
+    messages = new PluginMessages(configuration, logger);
     try {
-      if (configuration.reload(this)) {
+      if (configuration.reload(PluginConfiguration.Scope.ALL)) {
         logger.warn(
-            "!! A new configuration was generated, please fill it out, if in doubt, see the wiki"
-                + " !!");
+            "A new configuration was generated. Review config.toml and messages.toml, then restart"
+                + " the server.");
         shutdownProxy(0);
       }
-
-      var limbos = configuration.get(LIMBO);
-      var lobby = configuration.get(LOBBY);
-
-      for (String value : lobby.values()) {
-        if (limbos.contains(value)) {
-          throw new CorruptedConfigurationException(
-              "Lobby server/world %s is also a limbo server/world, this is not allowed"
-                  .formatted(value));
-        }
-      }
-    } catch (IOException e) {
-      e.printStackTrace();
-      logger.info(
-          "An unknown exception occurred while attempting to load the configuration, this most"
-              + " likely isn't your fault");
-      shutdownProxy(1);
-    } catch (CorruptedConfigurationException e) {
-      var cause = GeneralUtil.getFurthestCause(e);
-      logger.error("!! THIS IS MOST LIKELY NOT AN ERROR CAUSED BY NEXAUTH !!");
-      logger.error(
-          "!!The configuration is corrupted, please look below for further clues. If you are clueless, delete the config and a new one will be created for you. Cause: %s: %s"
-              .formatted(cause.getClass().getSimpleName(), cause.getMessage()));
+    } catch (IOException | CorruptedConfigurationException e) {
+      logger.error("Failed to load NexAuth settings or messages. " + e.getMessage());
       shutdownProxy(1);
     }
   }
@@ -692,42 +664,31 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
   }
 
   private void loadForbiddenPasswords() throws IOException {
-    var file = new File(getDataFolder(), "forbidden-passwords.txt");
+    var file = getDataFolder().toPath().resolve("forbidden-passwords.txt");
 
-    if (!file.exists()) {
+    if (Files.notExists(file)) {
       logger.info("Forbidden passwords list doesn't exist, downloading...");
-      try (BufferedInputStream in =
-          new BufferedInputStream(
-              new URL(
-                      "https://raw.githubusercontent.com/Xreatlabs/NexAuth/refs/heads/master/forbidden-passwords.txt")
-                  .openStream())) {
-        if (!file.createNewFile()) {
-          throw new IOException("Failed to create file");
+      // Downloaded next to it first, so that an interrupted download is not taken for the list.
+      var partial = file.resolveSibling("forbidden-passwords.txt.part");
+      try {
+        var connection = new URL(FORBIDDEN_PASSWORDS_URL).openConnection();
+        connection.setConnectTimeout(5000);
+        connection.setReadTimeout(10000);
+        try (var in = connection.getInputStream()) {
+          Files.copy(in, partial, StandardCopyOption.REPLACE_EXISTING);
         }
-        try (var fos = new FileOutputStream(file)) {
-          var dataBuffer = new byte[1024];
-          int bytesRead;
-          while ((bytesRead = in.read(dataBuffer, 0, 1024)) != -1) {
-            fos.write(dataBuffer, 0, bytesRead);
-          }
-        }
+        Files.move(partial, file, StandardCopyOption.REPLACE_EXISTING);
         logger.info("Successfully downloaded forbidden passwords list");
       } catch (IOException e) {
-        e.printStackTrace();
-        logger.warn("Failed to download forbidden passwords list, using template instead");
-        Files.copy(getResourceAsStream("forbidden-passwords-template.txt"), file.toPath());
+        logger.warn("Failed to download forbidden passwords list, using template instead", e);
+        Files.deleteIfExists(partial);
+        try (var template = getResourceAsStream("forbidden-passwords-template.txt")) {
+          Files.copy(template, file);
+        }
       }
     }
 
-    try (var reader = new BufferedReader(new FileReader(file))) {
-      String line;
-      while ((line = reader.readLine()) != null) {
-        if (line.startsWith("# ")) {
-          continue;
-        }
-        forbiddenPasswords.add(line.toUpperCase(Locale.ROOT));
-      }
-    }
+    forbiddenPasswords = ForbiddenPasswords.load(file);
   }
 
   private void checkForUpdates() {
@@ -836,7 +797,7 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
     connection.setReadTimeout(10000);
 
     try (var in = connection.getInputStream()) {
-      var root = GSON.fromJson(new InputStreamReader(in), JsonArray.class);
+      var root = GSON.fromJson(new InputStreamReader(in, StandardCharsets.UTF_8), JsonArray.class);
 
       List<Release> releases = new ArrayList<>();
       SemanticVersion latest = null;
@@ -882,7 +843,7 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
     connection.setReadTimeout(10000);
 
     try (var in = connection.getInputStream()) {
-      var content = new String(in.readAllBytes());
+      var content = new String(in.readAllBytes(), StandardCharsets.UTF_8);
 
       // Simple regex parsing for RSS feed
       var pattern = java.util.regex.Pattern.compile("<title>([^<]+)</title>");
@@ -929,7 +890,8 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
     connection.setReadTimeout(10000);
 
     try (var in = connection.getInputStream()) {
-      var updateInfo = parseGitHubReleasesPage(new String(in.readAllBytes()));
+      var updateInfo =
+          parseGitHubReleasesPage(new String(in.readAllBytes(), StandardCharsets.UTF_8));
       if (updateInfo != null) {
         return updateInfo;
       }
@@ -997,12 +959,21 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
   }
 
   protected void disable() {
+    // Let commands that are being processed finish before their database goes away.
+    EXECUTOR.shutdown();
+    try {
+      if (!EXECUTOR.awaitTermination(5, TimeUnit.SECONDS)) {
+        logger.warn("Some tasks did not finish in time, stopping anyway");
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+
     if (databaseConnector != null) {
       try {
         databaseConnector.disconnect();
       } catch (Exception e) {
-        e.printStackTrace();
-        logger.error("Failed to disconnect from database, ignoring...");
+        logger.error("Failed to disconnect from database, ignoring...", e);
       }
     }
     if (luckpermsApi != null) {
@@ -1015,12 +986,12 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
     return logger;
   }
 
-  public HoconPluginConfiguration getConfiguration() {
+  public PluginConfiguration getConfiguration() {
     return configuration;
   }
 
   @Override
-  public HoconMessages getMessages() {
+  public PluginMessages getMessages() {
     return messages;
   }
 
@@ -1116,14 +1087,28 @@ public abstract class AuthenticNexAuth<P, S> implements NexAuthPlugin<P, S> {
 
   public void onExit(P player) {
     cancelOnExit.removeAll(player).forEach(CancellableTask::cancel);
-    if (configuration.get(REMEMBER_LAST_SERVER)) {
-      var server = platformHandle.getPlayersServerName(player);
-      if (server == null) return;
-      var user = databaseProvider.getByUUID(platformHandle.getUUIDForPlayer(player));
-      if (user != null && !getConfiguration().get(LIMBO).contains(server)) {
+    if (!configuration.get(REMEMBER_LAST_SERVER)) return;
+
+    var server = platformHandle.getPlayersServerName(player);
+    if (server == null || configuration.get(LIMBO).contains(server)) return;
+
+    var uuid = platformHandle.getUUIDForPlayer(player);
+    try {
+      EXECUTOR.execute(() -> saveLastServer(uuid, server));
+    } catch (RejectedExecutionException e) {
+      logger.debug("Not saving the last server of " + uuid + ", the plugin is shutting down");
+    }
+  }
+
+  private void saveLastServer(UUID uuid, String server) {
+    try {
+      var user = databaseProvider.getByUUID(uuid);
+      if (user != null) {
         user.setLastServer(server);
         databaseProvider.updateUser(user);
       }
+    } catch (RuntimeException e) {
+      logger.error("Could not save the last server of " + uuid, e);
     }
   }
 

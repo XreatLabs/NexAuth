@@ -27,8 +27,9 @@ import xyz.xreatlabs.nexauth.api.database.User;
 import xyz.xreatlabs.nexauth.api.event.events.AuthenticatedEvent;
 import xyz.xreatlabs.nexauth.common.AuthenticNexAuth;
 import xyz.xreatlabs.nexauth.common.command.InvalidCommandArgument;
+import xyz.xreatlabs.nexauth.common.config.PluginConfiguration.InvalidMessages;
+import xyz.xreatlabs.nexauth.common.config.PluginConfiguration.Scope;
 import xyz.xreatlabs.nexauth.common.config.reload.ConfigDiff;
-import xyz.xreatlabs.nexauth.common.config.reload.ConfigSnapshot;
 import xyz.xreatlabs.nexauth.common.config.reload.ReloadDiffRenderer;
 import xyz.xreatlabs.nexauth.common.database.AuthenticUser;
 import xyz.xreatlabs.nexauth.common.doctor.DoctorJsonExporter;
@@ -117,8 +118,7 @@ public class NexAuthCommand<P> extends StaffCommand<P> {
           try {
             dumpFile.createNewFile();
           } catch (IOException e) {
-            e.printStackTrace();
-            throw new InvalidCommandArgument(getMessage("error-unknown"));
+            throw unknownError("Could not write the dump", e);
           }
 
           var dump = new JsonObject();
@@ -193,8 +193,7 @@ public class NexAuthCommand<P> extends StaffCommand<P> {
           try (var writer = new FileWriter(dumpFile)) {
             writer.write(GSON.toJson(dump));
           } catch (IOException e) {
-            e.printStackTrace();
-            throw new InvalidCommandArgument(getMessage("error-unknown"));
+            throw unknownError("Could not write the dump", e);
           }
 
           audience.sendMessage(getMessage("info-dumped", "%file%", dumpFile.getPath()));
@@ -208,51 +207,11 @@ public class NexAuthCommand<P> extends StaffCommand<P> {
         () -> {
           audience.sendMessage(getMessage("info-reloading"));
 
-          // Snapshot before reload
-          var configBefore = ConfigSnapshot.captureConfig(plugin.getConfiguration().getHelper());
-          var messagesBefore =
-              plugin.getMessages().getRawHelper() != null
-                  ? ConfigSnapshot.captureMessages(plugin.getMessages().getRawHelper())
-                  : java.util.Map.<String, String>of();
-
-          // Reload config
-          try {
-            plugin.getConfiguration().reload(plugin);
-          } catch (IOException e) {
-            e.printStackTrace();
-            throw new InvalidCommandArgument(getMessage("error-unknown"));
-          } catch (CorruptedConfigurationException e) {
-            var cause = GeneralUtil.getFurthestCause(e);
-            throw new InvalidCommandArgument(
-                getMessage(
-                    "error-corrupted-configuration",
-                    "%cause%",
-                    "%s: %s".formatted(cause.getClass().getSimpleName(), cause.getMessage())));
-          }
-
-          // Reload messages
-          try {
-            plugin.getMessages().reload(plugin);
-          } catch (IOException e) {
-            e.printStackTrace();
-            throw new InvalidCommandArgument(getMessage("error-unknown"));
-          } catch (CorruptedConfigurationException e) {
-            var cause = GeneralUtil.getFurthestCause(e);
-            throw new InvalidCommandArgument(
-                getMessage(
-                    "error-corrupted-messages",
-                    "%cause%",
-                    "%s: %s".formatted(cause.getClass().getSimpleName(), cause.getMessage())));
-          }
-
-          plugin.getCommandProvider().injectMessages();
-
-          // Snapshot after reload
-          var configAfter = ConfigSnapshot.captureConfig(plugin.getConfiguration().getHelper());
-          var messagesAfter =
-              plugin.getMessages().getRawHelper() != null
-                  ? ConfigSnapshot.captureMessages(plugin.getMessages().getRawHelper())
-                  : java.util.Map.<String, String>of();
+          var configBefore = plugin.getConfiguration().snapshot();
+          var messagesBefore = plugin.getMessages().snapshot();
+          reload(Scope.ALL);
+          var configAfter = plugin.getConfiguration().snapshot();
+          var messagesAfter = plugin.getMessages().snapshot();
 
           // Diff and render
           var configChanges = ConfigDiff.diff(configBefore, configAfter);
@@ -269,21 +228,7 @@ public class NexAuthCommand<P> extends StaffCommand<P> {
     return runAsync(
         () -> {
           audience.sendMessage(getMessage("info-reloading"));
-
-          try {
-            plugin.getConfiguration().reload(plugin);
-          } catch (IOException e) {
-            e.printStackTrace();
-            throw new InvalidCommandArgument(getMessage("error-unknown"));
-          } catch (CorruptedConfigurationException e) {
-            var cause = GeneralUtil.getFurthestCause(e);
-            throw new InvalidCommandArgument(
-                getMessage(
-                    "error-corrupted-configuration",
-                    "%cause%",
-                    "%s: %s".formatted(cause.getClass().getSimpleName(), cause.getMessage())));
-          }
-
+          reload(Scope.SETTINGS);
           audience.sendMessage(getMessage("info-reloaded"));
         });
   }
@@ -294,25 +239,38 @@ public class NexAuthCommand<P> extends StaffCommand<P> {
     return runAsync(
         () -> {
           audience.sendMessage(getMessage("info-reloading"));
-
-          try {
-            plugin.getMessages().reload(plugin);
-          } catch (IOException e) {
-            e.printStackTrace();
-            throw new InvalidCommandArgument(getMessage("error-unknown"));
-          } catch (CorruptedConfigurationException e) {
-            var cause = GeneralUtil.getFurthestCause(e);
-            throw new InvalidCommandArgument(
-                getMessage(
-                    "error-corrupted-messages",
-                    "%cause%",
-                    "%s: %s".formatted(cause.getClass().getSimpleName(), cause.getMessage())));
-          }
-
-          plugin.getCommandProvider().injectMessages();
-
+          reload(Scope.MESSAGES);
           audience.sendMessage(getMessage("info-reloaded"));
         });
+  }
+
+  private void reload(Scope scope) {
+    try {
+      plugin.getConfiguration().reload(scope);
+    } catch (IOException e) {
+      throw unknownError("Could not reload NexAuth files", e);
+    } catch (CorruptedConfigurationException e) {
+      throw corrupted(
+          e instanceof InvalidMessages
+              ? "error-corrupted-messages"
+              : "error-corrupted-configuration",
+          e);
+    }
+    if (scope != Scope.SETTINGS) plugin.getCommandProvider().injectMessages();
+  }
+
+  private InvalidCommandArgument unknownError(String description, Exception cause) {
+    getLogger().error(description, cause);
+    return new InvalidCommandArgument(getMessage("error-unknown"));
+  }
+
+  private InvalidCommandArgument corrupted(String messageKey, Exception e) {
+    var cause = GeneralUtil.getFurthestCause(e);
+    return new InvalidCommandArgument(
+        getMessage(
+            messageKey,
+            "%cause%",
+            "%s: %s".formatted(cause.getClass().getSimpleName(), cause.getMessage())));
   }
 
   @Subcommand("user info")
@@ -332,9 +290,9 @@ public class NexAuthCommand<P> extends StaffCommand<P> {
                   "%premium_uuid%",
                   user.getPremiumUUID() == null ? "N/A" : user.getPremiumUUID().toString(),
                   "%last_seen%",
-                  DATE_TIME_FORMATTER.format(user.getLastSeen().toLocalDateTime()),
+                  formatDate(user.getLastSeen()),
                   "%joined%",
-                  DATE_TIME_FORMATTER.format(user.getJoinDate().toLocalDateTime()),
+                  formatDate(user.getJoinDate()),
                   "%2fa%",
                   user.getSecret() != null ? "Enabled" : "Disabled",
                   "%email%",
@@ -342,10 +300,7 @@ public class NexAuthCommand<P> extends StaffCommand<P> {
                   "%ip%",
                   user.getIp() == null ? "N/A" : user.getIp(),
                   "%last_authenticated%",
-                  user.getLastAuthentication() == null
-                      ? "N/A"
-                      : DATE_TIME_FORMATTER.format(
-                          user.getLastAuthentication().toLocalDateTime())));
+                  formatDate(user.getLastAuthentication())));
         });
   }
 
@@ -511,7 +466,7 @@ public class NexAuthCommand<P> extends StaffCommand<P> {
           var user = getDatabaseProvider().getByName(name);
 
           if (user != null) {
-            throw new InvalidCommandArgument(getMessage("error-occupied-user"));
+            throw new InvalidCommandArgument(getMessage("error-occupied-user", "%name%", name));
           }
 
           var hashedPassword = plugin.getDefaultCryptoProvider().createHash(password);
@@ -654,7 +609,11 @@ public class NexAuthCommand<P> extends StaffCommand<P> {
         () -> {
           var user = getUserOtherWiseInform(name);
 
-          var alts = getDatabaseProvider().getByIP(user.getIp());
+          // Accounts that never joined, such as migrated ones, have no address.
+          var alts =
+              user.getIp() == null
+                  ? java.util.List.<User>of()
+                  : getDatabaseProvider().getByIP(user.getIp());
 
           if (alts.isEmpty()) {
             audience.sendMessage(getMessage("info-no-alts"));
@@ -670,9 +629,13 @@ public class NexAuthCommand<P> extends StaffCommand<P> {
                     "%name%",
                     alt.getLastNickname(),
                     "%last_seen%",
-                    DATE_TIME_FORMATTER.format(user.getLastSeen().toLocalDateTime())));
+                    formatDate(alt.getLastSeen())));
           }
         });
+  }
+
+  private static String formatDate(Timestamp date) {
+    return date == null ? "N/A" : DATE_TIME_FORMATTER.format(date.toLocalDateTime());
   }
 
   private void sendLines(Audience audience, java.util.List<RenderedLine> lines) {

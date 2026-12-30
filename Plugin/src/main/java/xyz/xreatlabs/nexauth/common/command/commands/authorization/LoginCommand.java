@@ -37,21 +37,7 @@ public class LoginCommand<P> extends AuthorizationCommand<P> {
 
           sender.sendMessage(getMessage("info-logging-in"));
 
-          var hashed = user.getHashedPassword();
-          var crypto = getCrypto(hashed);
-
-          if (crypto == null)
-            throw new InvalidCommandArgument(getMessage("error-password-corrupted"));
-
-          if (!crypto.matches(password, hashed)) {
-            plugin
-                .getEventProvider()
-                .unsafeFire(
-                    plugin.getEventTypes().wrongPassword,
-                    new AuthenticWrongPasswordEvent<>(
-                        user, player, plugin, AuthenticationSource.LOGIN));
-            throw new InvalidCommandArgument(getMessage("error-password-wrong"));
-          }
+          checkPassword(user, player, password, AuthenticationSource.LOGIN);
 
           var secret = user.getSecret();
 

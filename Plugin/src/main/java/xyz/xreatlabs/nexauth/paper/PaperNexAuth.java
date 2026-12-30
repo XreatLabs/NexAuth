@@ -178,11 +178,11 @@ public class PaperNexAuth extends AuthenticNexAuth<Player, World> {
         event -> {
           var player = event.getPlayer();
           if (player == null) return;
-          player.setInvisible(false);
-
-          // Reveal inventory for authenticated player
-          if (inventoryListener != null) {
-            inventoryListener.revealInventory(player);
+          // Commands run on the plugin's threads, but players may only be changed by the server's.
+          if (Bukkit.isPrimaryThread()) {
+            reveal(player);
+          } else {
+            Bukkit.getScheduler().runTask(bootstrap, () -> reveal(player));
           }
         });
 
@@ -204,6 +204,14 @@ public class PaperNexAuth extends AuthenticNexAuth<Player, World> {
     PacketEvents.getAPI().getEventManager().registerListener(new PacketListener(listeners));
 
     started = true;
+  }
+
+  /** Undoes what hides a player, and their inventory, until they have logged in. */
+  private void reveal(Player player) {
+    player.setInvisible(false);
+    if (inventoryListener != null) {
+      inventoryListener.revealInventory(player);
+    }
   }
 
   @Override

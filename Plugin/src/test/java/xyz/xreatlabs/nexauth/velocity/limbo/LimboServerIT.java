@@ -19,8 +19,8 @@ import io.netty.channel.MultiThreadIoEventLoopGroup;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.channel.nio.NioIoHandler;
 import io.netty.channel.socket.nio.NioSocketChannel;
+import io.netty.handler.codec.MessageToByteEncoder;
 import java.net.InetSocketAddress;
-import java.net.ServerSocket;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -49,21 +49,18 @@ class LimboServerIT {
 
   @BeforeAll
   static void startServer() throws Exception {
-    int port;
-    try (ServerSocket socket = new ServerSocket(0)) {
-      port = socket.getLocalPort();
-    }
-
     server =
         new LimboServer(new LimboSettings(100, MOTD, 5, 30, Forwarding.Mode.NONE, new byte[0]));
-    address = new InetSocketAddress("127.0.0.1", port);
-    server.start(address);
+    address = server.start(new InetSocketAddress("127.0.0.1", 0));
 
     clientGroup = new MultiThreadIoEventLoopGroup(1, NioIoHandler.newFactory());
   }
 
   @AfterAll
-  static void stopClientGroup() throws Exception {
+  static void stop() throws Exception {
+    if (server != null) {
+      server.close();
+    }
     if (clientGroup != null) {
       clientGroup.shutdownGracefully().sync();
     }
@@ -90,7 +87,7 @@ class LimboServerIT {
     assertEquals(0x00, Buf.readVarInt(response), "status response packet id");
     String json = Buf.readString(response, 32767);
     assertTrue(json.contains(MOTD), "status JSON carries the MOTD: " + json);
-    assertTrue(json.contains("\"max\": 100"), "status JSON carries maxPlayers 100: " + json);
+    assertTrue(json.contains("\"max\":100"), "status JSON carries maxPlayers 100: " + json);
     response.release();
 
     ByteBuf ping = Unpooled.buffer();
@@ -246,7 +243,7 @@ class LimboServerIT {
     assertNotNull(disconnect, "below-floor protocol must produce a login disconnect");
     assertEquals(0x00, Buf.readVarInt(disconnect), "login disconnect id");
     String reason = Buf.readString(disconnect, 32767);
-    assertEquals("{\"text\": \"Unsupported client version\"}", reason);
+    assertEquals("{\"text\":\"Unsupported client version\"}", reason);
     disconnect.release();
 
     client.awaitClose();
@@ -265,7 +262,7 @@ class LimboServerIT {
                   protected void initChannel(Channel ch) {
                     ch.pipeline()
                         .addLast("frame_decoder", new VarIntFrameDecoder())
-                        .addLast("frame_encoder", new VarIntLengthEncoder())
+                        .addLast("frame_encoder", new LengthEncoder())
                         .addLast("handler", stub);
                   }
                 })
@@ -274,6 +271,14 @@ class LimboServerIT {
             .channel();
     stub.attach(channel);
     return stub;
+  }
+
+  private static final class LengthEncoder extends MessageToByteEncoder<ByteBuf> {
+    @Override
+    protected void encode(ChannelHandlerContext ctx, ByteBuf msg, ByteBuf out) {
+      Buf.writeVarInt(out, msg.readableBytes());
+      out.writeBytes(msg);
+    }
   }
 
   /** Minimal client: queues whole de-framed packets, mirrors the limbo framing on write. */

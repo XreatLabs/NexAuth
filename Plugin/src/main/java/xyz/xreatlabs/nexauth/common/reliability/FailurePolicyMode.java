@@ -6,6 +6,8 @@
 
 package xyz.xreatlabs.nexauth.common.reliability;
 
+import java.util.Locale;
+
 public enum FailurePolicyMode {
   HARD_FAIL,
   RETRY_THEN_DISABLE,
@@ -17,7 +19,7 @@ public enum FailurePolicyMode {
     }
 
     try {
-      return FailurePolicyMode.valueOf(value.trim().toUpperCase());
+      return FailurePolicyMode.valueOf(value.trim().toUpperCase(Locale.ROOT));
     } catch (IllegalArgumentException ignored) {
       return HARD_FAIL;
     }

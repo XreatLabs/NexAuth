@@ -6,46 +6,59 @@
 
 package xyz.xreatlabs.nexauth.common.log;
 
-import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
-public abstract class LogFilter {
+/** Keeps commands that contain passwords or tokens out of the server's log. */
+final class LogFilter {
 
-  private static final Set<String> PROTECTED_COMMANDS;
+  /** What servers and proxies write in front of a player's command. */
+  private static final List<String> COMMAND_MARKERS =
+      List.of("issued server command: /", "executed command /", "executed command: /");
 
-  static {
-    PROTECTED_COMMANDS = new HashSet<>();
+  private static final Set<String> PROTECTED_COMMANDS =
+      Set.of(
+          "login",
+          "l",
+          "log",
+          "register",
+          "reg",
+          "premium",
+          "autologin",
+          "2faconfirm",
+          "changepassword",
+          "changepass",
+          "passch",
+          "passwd",
+          "confirmpasswordreset",
+          "setemail",
+          "verifyemail",
+          "nexauth user register",
+          "nexauth user pass-change");
 
-    PROTECTED_COMMANDS.add("login");
-    PROTECTED_COMMANDS.add("l");
-    PROTECTED_COMMANDS.add("log");
-    PROTECTED_COMMANDS.add("register");
-    PROTECTED_COMMANDS.add("reg");
-    PROTECTED_COMMANDS.add("premium");
-    PROTECTED_COMMANDS.add("autologin");
-    PROTECTED_COMMANDS.add("2faconfirm");
-    PROTECTED_COMMANDS.add("changepassword");
-    PROTECTED_COMMANDS.add("changepass");
-    PROTECTED_COMMANDS.add("passch");
-    PROTECTED_COMMANDS.add("passwd");
-    PROTECTED_COMMANDS.add("confirmpasswordreset");
-    PROTECTED_COMMANDS.add("setemail");
-    PROTECTED_COMMANDS.add("nexauth user register");
-    PROTECTED_COMMANDS.add("nexauth user pass-change");
-  }
+  private LogFilter() {}
 
-  protected boolean checkMessage(String message) {
-    if (!message.contains("issued server command: /")
-        && !message.contains("executed command /")
-        && !message.contains("executed command: /")
-        && !message.contains("Duplicate key name")) return true;
+  /** Whether the message may be logged. */
+  static boolean allows(String message) {
+    if (message == null) return true;
 
-    for (String command : PROTECTED_COMMANDS) {
-      if (message.contains(command)) return false;
+    for (String marker : COMMAND_MARKERS) {
+      int index = message.indexOf(marker);
+      if (index >= 0) {
+        return !isProtected(message.substring(index + marker.length()));
+      }
     }
-
     return true;
   }
 
-  public abstract void inject();
+  private static boolean isProtected(String command) {
+    var words = command.strip().toLowerCase(Locale.ROOT).split("\\s+", 4);
+    // Commands can be called by their full name, such as /nexauth:login.
+    words[0] = words[0].substring(words[0].indexOf(':') + 1);
+
+    return PROTECTED_COMMANDS.contains(words[0])
+        || words.length >= 3
+            && PROTECTED_COMMANDS.contains(words[0] + " " + words[1] + " " + words[2]);
+  }
 }

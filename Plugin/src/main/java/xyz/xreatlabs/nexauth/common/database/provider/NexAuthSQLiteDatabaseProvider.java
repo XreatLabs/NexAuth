@@ -8,7 +8,6 @@ package xyz.xreatlabs.nexauth.common.database.provider;
 
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.ArrayList;
 import java.util.List;
 import xyz.xreatlabs.nexauth.api.database.connector.SQLiteDatabaseConnector;
 import xyz.xreatlabs.nexauth.common.AuthenticNexAuth;
@@ -21,24 +20,13 @@ public class NexAuthSQLiteDatabaseProvider extends NexAuthSQLDatabaseProvider {
 
   @Override
   protected List<String> getColumnNames(Connection connection) throws SQLException {
-    var columns = new ArrayList<String>();
-
-    var rs = connection.prepareStatement("PRAGMA table_info(librepremium_data)").executeQuery();
-
-    while (rs.next()) {
-      columns.add(rs.getString("name"));
+    try (var statement = connection.prepareStatement("PRAGMA table_info(librepremium_data)")) {
+      return readColumn(statement, "name");
     }
-
-    return columns;
   }
 
   @Override
   protected String getIgnoreSyntax() {
     return "OR IGNORE";
-  }
-
-  @Override
-  protected String addUnique(String column) {
-    return "CREATE UNIQUE INDEX %s_index ON librepremium_data(%s);".formatted(column, column);
   }
 }

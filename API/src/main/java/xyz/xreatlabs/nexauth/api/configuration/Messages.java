@@ -22,7 +22,7 @@ public interface Messages {
    *
    * @param key The message key.
    * @param replacements Allows you to replace the placeholders in the message.
-   * @return The message, or null if the message does not exist.
+   * @return The message, or the key as plain text if the message does not exist.
    */
   TextComponent getMessage(String key, String... replacements);
 

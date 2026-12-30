@@ -14,7 +14,8 @@ import mineflayer from 'mineflayer';
  *   S2 >= 1 keepalive received BEFORE any transfer begins
  *   S3 /register -> plugin "Registered!" reply
  *   S4 authorization confirmed (register auto-auth or /login reply)
- *   S5 transfer: config re-entry observed + backend-marker spawn
+ *   S5 transfer: config re-entry observed + backend-marker spawn. Clients before
+ *      1.20.2 have no configuration phase, so the spawn has to do for them.
  *
  * Exit codes: 0 pass, 1 kick/error/end, 2 stage timeout.
  */
@@ -45,6 +46,9 @@ const stage = {
   backendSpawn: false,
   limboSpawnSeen: false,
 };
+// The configuration phase came with 1.20.2 (protocol 764).
+const hasConfiguration = () => bot._client.protocolVersion >= 764;
+const transferred = () => stage.backendSpawn && (stage.configReentry || !hasConfiguration());
 const messages = [];
 let finished = false;
 const failures = [];
@@ -66,6 +70,8 @@ function finish(code, headline) {
 
 // Movement suppression while unconfigured; re-enabled on every spawn.
 let suppressMovement = false;
+// Between the reconfiguration and the new world, the proxy has no server to send commands to.
+let joined = false;
 const writePacket = bot._client.write.bind(bot._client);
 bot._client.write = (name, params) => {
   if (suppressMovement && ['position', 'position_look', 'look', 'flying'].includes(name)) return;
@@ -73,6 +79,7 @@ bot._client.write = (name, params) => {
 };
 bot._client.on('start_configuration', () => {
   suppressMovement = true;
+  joined = false;
   bot.setSettings?.({});
   if (stage.playReached && !stage.configReentry) {
     stage.configReentry = true;
@@ -98,10 +105,11 @@ bot.on('spawn', () => {
 });
 
 bot._client.on('keep_alive', () => {
-  if (!stage.configReentry) stage.keepalivesBeforeTransfer++;
+  if (!stage.configReentry && !stage.backendSpawn) stage.keepalivesBeforeTransfer++;
 });
 
 bot.on('login', () => {
+  joined = true;
   stage.playReached = true;
   console.log(`${ts()} client reached play state`);
 });
@@ -112,8 +120,8 @@ let chatBlockedUntil = 0;
 function safeChat(text) {
   // A chat command written during the server switch is not a valid configuration
   // packet, and the proxy disconnects the client for it.
-  if (Date.now() < chatBlockedUntil || bot._client.state !== 'play') {
-    setTimeout(() => safeChat(text), 1500);
+  if (Date.now() < chatBlockedUntil || !joined || bot._client.state !== 'play') {
+    setTimeout(() => safeChat(text), 500);
     return;
   }
   bot.chat(text);
@@ -185,12 +193,12 @@ watch('S1-limbo-hold', 20000, () => stage.playReached, 'reached play state, held
 watch('S2-keepalive-in-limbo', 25000, () => stage.keepalivesBeforeTransfer >= 1, 'keepalive while held pre-auth');
 watch('S3-register-reply', 30000, () => stage.registered, '"Registered!" reply');
 watch('S4-authorized', 45000, () => stage.authorized, 'authorization confirmed');
-watch('S5-backend-transfer', timeoutMs, () => stage.configReentry && stage.backendSpawn,
+watch('S5-backend-transfer', timeoutMs, transferred,
   'config re-entry + backend-marker spawn');
 
 const allStagesPassed = setInterval(() => {
   if (stage.playReached && stage.keepalivesBeforeTransfer >= 1 && stage.registered
-      && stage.authorized && stage.configReentry && stage.backendSpawn) {
+      && stage.authorized && transferred()) {
     clearInterval(allStagesPassed);
     finish(0, `${ts()} PASS all stages`);
   }

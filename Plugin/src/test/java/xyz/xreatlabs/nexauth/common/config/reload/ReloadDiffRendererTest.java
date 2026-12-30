@@ -88,6 +88,25 @@ class ReloadDiffRendererTest {
     assertTrue(text.contains("2 config changes")); // Should pluralize
   }
 
+  @Test
+  void secretsAreHiddenInTheHoverDetails() {
+    var changes =
+        List.of(
+                "mail.password",
+                "database.properties.mysql.jdbc-url",
+                "migration.old-database.postgresql.password")
+            .stream()
+            .map(
+                key ->
+                    new ConfigDiff.Change(
+                        key, "before-value", "after-value", ConfigDiff.ChangeType.CHANGED))
+            .toList();
+    var output = ReloadDiffRenderer.render(changes, List.of()).toString();
+    assertFalse(output.contains("before-value"));
+    assertFalse(output.contains("after-value"));
+    assertTrue(output.contains("<hidden>"));
+  }
+
   private boolean findHoverEvent(Component component) {
     if (component.hoverEvent() != null) return true;
     for (var child : component.children()) {

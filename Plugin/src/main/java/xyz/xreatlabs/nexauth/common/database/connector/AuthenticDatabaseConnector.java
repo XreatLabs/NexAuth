@@ -15,7 +15,7 @@ public abstract class AuthenticDatabaseConnector<E extends Exception, I>
 
   protected final AuthenticNexAuth<?, ?> plugin;
   private final String prefix;
-  protected boolean connected = true;
+  protected volatile boolean connected;
 
   public AuthenticDatabaseConnector(AuthenticNexAuth<?, ?> plugin, String prefix) {
     this.plugin = plugin;
@@ -28,7 +28,6 @@ public abstract class AuthenticDatabaseConnector<E extends Exception, I>
   }
 
   public <T> T get(ConfigurationKey<T> key) {
-    var value = key.getter().apply(plugin.getConfiguration().getHelper(), prefix + key.key());
-    return value == null ? key.defaultValue() : value;
+    return plugin.getConfiguration().get(prefix, key);
   }
 }

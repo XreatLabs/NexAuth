@@ -7,14 +7,18 @@
 package xyz.xreatlabs.nexauth.velocity.limbo;
 
 import io.netty.buffer.ByteBuf;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.lang.ref.SoftReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import net.kyori.adventure.nbt.BinaryTag;
 import net.kyori.adventure.nbt.BinaryTagIO;
 import net.kyori.adventure.nbt.CompoundBinaryTag;
@@ -22,225 +26,102 @@ import net.kyori.adventure.nbt.IntBinaryTag;
 import net.kyori.adventure.nbt.ListBinaryTag;
 
 /**
- * Dimension/registry NBT payloads, loaded once from {@code /dimension/} classpath resources (GZIP,
- * big-endian) and selected per protocol. Version brackets port the vendored limbo's {@code
- * DimensionRegistry} + {@code PacketSnapshots} selection tables.
+ * Registry and tag data from the {@code /dimension/} classpath resources (GZIP NBT), selected per
+ * protocol. A file is read when a client first needs it and may be dropped again afterwards, since
+ * {@link ProtocolSnapshot} keeps the encoded form.
  */
-public final class RegistryData {
+final class RegistryData {
 
   /**
    * A single registry entry: name plus optional element NBT. The element is usually a compound, but
    * some registries (26.3+) use other tag types such as lists.
    */
-  public record Entry(String name, BinaryTag element) {}
+  record Entry(String name, BinaryTag element) {}
 
   /**
-   * Registry data and tags captured from the vanilla server of one exact version (see {@code
-   * tools/registry-capture}), keyed by that version's protocol.
+   * Data for the known-packs configuration flow, by the first protocol it applies to. From 773 on
+   * the files are captured from the vanilla server of that version, see {@code
+   * tools/registry-capture}.
    */
-  private record Captured(CompoundBinaryTag codec, CompoundBinaryTag tags) {}
+  private static final NavigableMap<Integer, String> CONFIGURATION =
+      new TreeMap<>(
+          Map.ofEntries(
+              Map.entry(766, "1_20_5"),
+              Map.entry(767, "1_21"),
+              Map.entry(768, "1_21_2"),
+              Map.entry(769, "1_21_4"),
+              Map.entry(770, "1_21_5"),
+              Map.entry(771, "1_21_6"),
+              Map.entry(772, "1_21_7"),
+              Map.entry(773, "1_21_9"),
+              Map.entry(774, "1_21_11"),
+              Map.entry(775, "26_1_2"),
+              Map.entry(776, "26_2"),
+              Map.entry(777, "26_3"),
+              Map.entry(778, "26_4"),
+              Map.entry(779, "26_4_1")));
 
-  private static final Map<Integer, String> CAPTURED_VERSIONS =
-      Map.of(
-          773, "1_21_9",
-          774, "1_21_11",
-          775, "26_1_2",
-          776, "26_2",
-          777, "26_3",
-          778, "26_4",
-          779, "26_4_1");
+  /** Codecs sent inside join game (1.16-1.20.1), by the first protocol they apply to. */
+  private static final NavigableMap<Integer, String> PLAY =
+      new TreeMap<>(
+          Map.of(
+              735, "1_16",
+              751, "1_16_2",
+              755, "1_17",
+              758, "1_18_2",
+              759, "1_19",
+              760, "1_19_1",
+              762, "1_19_4",
+              763, "1_20"));
 
-  private static volatile RegistryData instance;
+  private static final RegistryData INSTANCE = new RegistryData();
 
-  private final NavigableMap<Integer, Captured> captured = new TreeMap<>();
+  private final Map<String, SoftReference<CompoundBinaryTag>> files = new ConcurrentHashMap<>();
 
-  private final CompoundBinaryTag codec1_16;
-  private final CompoundBinaryTag codec1_16_2;
-  private final CompoundBinaryTag codec1_17;
-  private final CompoundBinaryTag codec1_18_2;
-  private final CompoundBinaryTag codec1_19;
-  private final CompoundBinaryTag codec1_19_1;
-  private final CompoundBinaryTag codec1_19_4;
-  private final CompoundBinaryTag codec1_20;
-  private final CompoundBinaryTag codec1_20_5;
-  private final CompoundBinaryTag codec1_21;
-  private final CompoundBinaryTag codec1_21_2;
-  private final CompoundBinaryTag codec1_21_4;
-  private final CompoundBinaryTag codec1_21_5;
-  private final CompoundBinaryTag codec1_21_6;
-  private final CompoundBinaryTag codec1_21_7;
+  private RegistryData() {}
 
-  private final CompoundBinaryTag tags1_20_5;
-  private final CompoundBinaryTag tags1_21;
-  private final CompoundBinaryTag tags1_21_2;
-  private final CompoundBinaryTag tags1_21_4;
-  private final CompoundBinaryTag tags1_21_5;
-  private final CompoundBinaryTag tags1_21_6;
-  private final CompoundBinaryTag tags1_21_7;
-
-  private RegistryData() throws IOException {
-    codec1_16 = read("codec_1_16.nbt");
-    codec1_16_2 = read("codec_1_16_2.nbt");
-    codec1_17 = read("codec_1_17.nbt");
-    codec1_18_2 = read("codec_1_18_2.nbt");
-    codec1_19 = read("codec_1_19.nbt");
-    codec1_19_1 = read("codec_1_19_1.nbt");
-    codec1_19_4 = read("codec_1_19_4.nbt");
-    codec1_20 = read("codec_1_20.nbt");
-    codec1_20_5 = read("codec_1_20_5.nbt");
-    codec1_21 = read("codec_1_21.nbt");
-    codec1_21_2 = read("codec_1_21_2.nbt");
-    codec1_21_4 = read("codec_1_21_4.nbt");
-    codec1_21_5 = read("codec_1_21_5.nbt");
-    codec1_21_6 = read("codec_1_21_6.nbt");
-    codec1_21_7 = read("codec_1_21_7.nbt");
-
-    tags1_20_5 = read("tags_1_20_5.nbt");
-    tags1_21 = read("tags_1_21.nbt");
-    tags1_21_2 = read("tags_1_21_2.nbt");
-    tags1_21_4 = read("tags_1_21_4.nbt");
-    tags1_21_5 = read("tags_1_21_5.nbt");
-    tags1_21_6 = read("tags_1_21_6.nbt");
-    tags1_21_7 = read("tags_1_21_7.nbt");
-
-    for (var version : CAPTURED_VERSIONS.entrySet()) {
-      captured.put(
-          version.getKey(),
-          new Captured(
-              read("codec_" + version.getValue() + ".nbt"),
-              read("tags_" + version.getValue() + ".nbt")));
-    }
+  static RegistryData get() {
+    return INSTANCE;
   }
 
-  /** Loads all resources once; safe to call repeatedly. */
-  public static RegistryData get() throws IOException {
-    var local = instance;
-    if (local == null) {
-      synchronized (RegistryData.class) {
-        if (instance == null) {
-          instance = new RegistryData();
-        }
-        local = instance;
-      }
-    }
-    return local;
+  /** The single registry codec of 1.20.2-1.20.4 (764-765). */
+  CompoundBinaryTag codecConfigurationLegacy() {
+    return file("codec_1_20");
   }
 
-  /**
-   * Configuration-state registry codec for protocols 764-765 (1.20.2-1.20.4): single verbatim
-   * codec_1_20 NBT.
-   */
-  public CompoundBinaryTag codecConfigurationLegacy(int protocol) {
-    return codec1_20;
+  /** Configuration-state codec for protocols from 766 on, one entry per registry. */
+  CompoundBinaryTag codecConfigurationModern(int protocol) {
+    return file("codec_" + select(CONFIGURATION, protocol));
   }
 
-  /** Configuration-state per-registry codec for protocols ≥766 (known-packs path). */
-  public CompoundBinaryTag codecConfigurationModern(int protocol) {
-    var exact = captured.floorEntry(protocol);
-    if (exact != null) {
-      return exact.getValue().codec();
-    }
-    if (protocol >= 772) {
-      return codec1_21_7;
-    }
-    if (protocol >= 771) {
-      return codec1_21_6;
-    }
-    if (protocol >= 770) {
-      return codec1_21_5;
-    }
-    if (protocol >= 769) {
-      return codec1_21_4;
-    }
-    if (protocol >= 768) {
-      return codec1_21_2;
-    }
-    if (protocol >= 767) {
-      return codec1_21;
-    }
-    return codec1_20_5;
+  /** Tags for protocols from 766 on. */
+  CompoundBinaryTag tags(int protocol) {
+    return file("tags_" + select(CONFIGURATION, protocol));
   }
 
-  /** Update-tags NBT for protocols ≥766. */
-  public CompoundBinaryTag tags(int protocol) {
-    var exact = captured.floorEntry(protocol);
-    if (exact != null) {
-      return exact.getValue().tags();
-    }
-    if (protocol >= 772) {
-      return tags1_21_7;
-    }
-    if (protocol >= 771) {
-      return tags1_21_6;
-    }
-    if (protocol >= 770) {
-      return tags1_21_5;
-    }
-    if (protocol >= 769) {
-      return tags1_21_4;
-    }
-    if (protocol >= 768) {
-      return tags1_21_2;
-    }
-    if (protocol >= 767) {
-      return tags1_21;
-    }
-    return tags1_20_5;
+  /** The codec sent inside join game (1.16-1.20.1). */
+  CompoundBinaryTag codecPlay(int protocol) {
+    return file("codec_" + select(PLAY, protocol));
   }
 
-  /** Play-era codec (JoinGame dimension NBT) per the vendored brackets. */
-  public CompoundBinaryTag codecPlay(int protocol) {
-    if (protocol >= 763) {
-      return codec1_20;
-    }
-    if (protocol >= 759) {
-      if (protocol >= 762) {
-        return codec1_19_4;
-      }
-      if (protocol >= 760) {
-        return codec1_19_1;
-      }
-      return codec1_19;
-    }
-    if (protocol >= 758) {
-      return codec1_18_2;
-    }
-    if (protocol >= 755) {
-      return codec1_17;
-    }
-    if (protocol >= 751) {
-      return codec1_16_2;
-    }
-    return codec1_16;
-  }
-
-  /** Dimension-element NBT pair member for JoinGame on 757-762 era codecs. */
-  public CompoundBinaryTag dimensionElement(int protocol, String dimensionName) {
+  /** The dimension type join game describes in full on 1.16.2-1.18.2. */
+  CompoundBinaryTag dimensionElement(int protocol, String dimensionName) {
     CompoundBinaryTag codec = codecPlay(protocol);
-    ListBinaryTag dimensions = codec.getCompound("minecraft:dimension_type").getList("value");
-    for (int i = 0; i < dimensions.size(); i++) {
-      CompoundBinaryTag dimension = (CompoundBinaryTag) dimensions.get(i);
-      if (dimension.getString("name").startsWith(dimensionName)) {
-        return dimension.getCompound("element");
-      }
-    }
-    return ((CompoundBinaryTag) dimensions.get(0)).getCompound("element");
+    return dimensions(codec)
+        .getCompound(indexOfDimension(codec, dimensionName))
+        .getCompound("element");
   }
 
   /**
-   * Varint dimension id for JoinGame ≥766: index of the first {@code minecraft:dimension_type}
-   * entry whose name starts with the dimension name, in the same codec the client was configured
-   * with (below 768 the 1_21_2 ordering is used).
+   * The dimension type id in join game from 766 on: its position in the codec the client was
+   * configured with (below 768 the 1.21.2 ordering is used).
    */
-  public int dimensionId(int protocol, String dimensionName) {
+  int dimensionId(int protocol, String dimensionName) {
     return indexOfDimension(codecConfigurationModern(Math.max(protocol, 768)), dimensionName);
   }
 
-  /**
-   * All registry entries of a codec's top-level registry type, in wire order: string type, count,
-   * then name/hasElement/element tuples.
-   */
-  public List<Entry> registryEntries(CompoundBinaryTag codec, String registryType) {
+  /** All entries of one registry, in wire order. */
+  List<Entry> registryEntries(CompoundBinaryTag codec, String registryType) {
     ListBinaryTag values = codec.getCompound(registryType).getList("value");
     List<Entry> entries = new ArrayList<>(values.size());
     for (BinaryTag tag : values) {
@@ -250,8 +131,8 @@ public final class RegistryData {
     return entries;
   }
 
-  /** Flattens a tags NBT compound into the wire shape written by PacketUpdateTags. */
-  public void writeTags(ByteBuf buf, CompoundBinaryTag tags) {
+  /** Writes tags in their network form: registries, their tags, and the entry ids of each tag. */
+  void writeTags(ByteBuf buf, CompoundBinaryTag tags) {
     Set<String> registryTypes = tags.keySet();
     Buf.writeVarInt(buf, registryTypes.size());
     for (String registryType : registryTypes) {
@@ -270,24 +151,44 @@ public final class RegistryData {
     }
   }
 
-  private int indexOfDimension(CompoundBinaryTag codec, String dimensionName) {
-    ListBinaryTag dimensions = codec.getCompound("minecraft:dimension_type").getList("value");
+  private static String select(NavigableMap<Integer, String> versions, int protocol) {
+    var entry = versions.floorEntry(protocol);
+    return (entry == null ? versions.firstEntry() : entry).getValue();
+  }
+
+  private static ListBinaryTag dimensions(CompoundBinaryTag codec) {
+    return codec.getCompound("minecraft:dimension_type").getList("value");
+  }
+
+  private static int indexOfDimension(CompoundBinaryTag codec, String dimensionName) {
+    ListBinaryTag dimensions = dimensions(codec);
     for (int i = 0; i < dimensions.size(); i++) {
-      CompoundBinaryTag dimension = (CompoundBinaryTag) dimensions.get(i);
-      if (dimension.getString("name").startsWith(dimensionName)) {
+      if (dimensions.getCompound(i).getString("name").startsWith(dimensionName)) {
         return i;
       }
     }
     return 0;
   }
 
-  private static CompoundBinaryTag read(String name) throws IOException {
-    try (InputStream in =
-        RegistryData.class.getClassLoader().getResourceAsStream("dimension/" + name)) {
+  private CompoundBinaryTag file(String name) {
+    var reference = files.get(name);
+    CompoundBinaryTag tag = reference == null ? null : reference.get();
+    if (tag == null) {
+      // Two threads may read the same file at once; either result will do.
+      tag = read("dimension/" + name + ".nbt");
+      files.put(name, new SoftReference<>(tag));
+    }
+    return tag;
+  }
+
+  private static CompoundBinaryTag read(String resource) {
+    try (InputStream in = RegistryData.class.getClassLoader().getResourceAsStream(resource)) {
       if (in == null) {
-        throw new IOException("Missing dimension resource: " + name);
+        throw new FileNotFoundException("Missing resource: " + resource);
       }
       return BinaryTagIO.unlimitedReader().read(in, BinaryTagIO.Compression.GZIP);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
     }
   }
 }

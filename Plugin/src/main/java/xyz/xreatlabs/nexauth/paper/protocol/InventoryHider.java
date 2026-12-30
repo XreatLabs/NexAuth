@@ -9,7 +9,6 @@ package xyz.xreatlabs.nexauth.paper.protocol;
 import com.github.retrooper.packetevents.PacketEvents;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
 import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
-import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetSlot;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWindowItems;
 import java.util.ArrayList;
 import java.util.List;
@@ -60,51 +59,5 @@ public class InventoryHider {
                   + ": "
                   + e.getMessage());
     }
-  }
-
-  /** Send empty slot to player */
-  public void sendEmptySlot(Player player, int slot) {
-    try {
-      WrapperPlayServerSetSlot setSlot =
-          new WrapperPlayServerSetSlot(
-              0, // Player inventory window ID
-              0, // State ID
-              slot, // Slot number
-              emptyItem // Empty item
-              );
-
-      // Send packet to player
-      PacketEvents.getAPI().getPlayerManager().sendPacket(player, setSlot);
-
-      plugin.getLogger().debug("Sent empty slot " + slot + " to player: " + player.getName());
-
-    } catch (Exception e) {
-      plugin
-          .getLogger()
-          .warn("Failed to send empty slot to player " + player.getName() + ": " + e.getMessage());
-    }
-  }
-
-  /** Clear all player inventory slots */
-  public void clearAllInventorySlots(Player player) {
-    // Clear main inventory (slots 9-35)
-    for (int i = 9; i <= 35; i++) {
-      sendEmptySlot(player, i);
-    }
-
-    // Clear hotbar (slots 0-8)
-    for (int i = 0; i <= 8; i++) {
-      sendEmptySlot(player, i);
-    }
-
-    // Clear armor slots (slots 36-39)
-    for (int i = 36; i <= 39; i++) {
-      sendEmptySlot(player, i);
-    }
-
-    // Clear offhand slot (slot 40)
-    sendEmptySlot(player, 40);
-
-    plugin.getLogger().debug("Cleared all inventory slots for player: " + player.getName());
   }
 }

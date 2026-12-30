@@ -20,7 +20,7 @@ NexAuth began as a LibreLogin fork and now focuses on current Paper and Velocity
 - SQLite, MySQL/MariaDB, and PostgreSQL storage support.
 - Geyser/Floodgate support for Bedrock players.
 - Paper inventory hiding for unauthenticated players.
-- Velocity proxy flow with a built-in lightweight limbo for unauthenticated players.
+- Velocity proxy flow with a built-in lightweight limbo for unauthenticated players. It listens on the loopback address only; `limbo-port-range` and `limbo-max-players` configure it.
 - Operator diagnostics through status/doctor tooling.
 
 ## Supported Platforms
@@ -47,7 +47,7 @@ NexAuth began as a LibreLogin fork and now focuses on current Paper and Velocity
 2. Place it in the Velocity `plugins/` directory.
 3. Configure backend servers in Velocity.
 4. Keep NexAuth on the proxy only for proxy-mode testing and production proxy deployments.
-5. Restart Velocity and complete the generated NexAuth configuration.
+5. Start Velocity once to generate the files below. Edit them, then start Velocity again.
 
 ### Paper/Purpur Server
 
@@ -55,6 +55,31 @@ NexAuth began as a LibreLogin fork and now focuses on current Paper and Velocity
 2. Place it in the Paper/Purpur `plugins/` directory.
 3. Set `online-mode=false` in `server.properties`.
 4. Restart once to generate configuration, fill it out, then restart again.
+
+## Settings and messages
+
+**Upgrading an existing server** — Stop the server or proxy, replace `NexAuth.jar`, and start it again. NexAuth imports `config.conf` and `messages.conf` automatically and continues startup. No manual conversion or extra restart is required. The original files stay in place for rollback. Once a TOML file exists, NexAuth ignores its matching `.conf` file.
+
+**New installs** — NexAuth writes both TOML files and shuts down once so you can choose where players go. Look in `plugins/nexauth/` on Velocity or `plugins/NexAuth/` on Paper.
+
+- Edit `config.toml` for routing, login rules, storage, and integrations. Set `limbo` near the top and `root` under `[lobby]`. Use separate destinations for waiting and authenticated players.
+- Edit `messages.toml` for prompts, titles, disconnects, email templates, command syntax, and tab completion. Chat supports MiniMessage and legacy `&` colors. Keep placeholders such as `%username%` and command tokens such as `@players` when translating.
+
+For example, a Velocity network with one built-in limbo and a forced host could use these entries in `config.toml`. Keep top-level settings above the first table header.
+
+```toml
+limbo = ["limbo0"]
+
+[lobby]
+root = ["hub"]
+"play.example.com" = ["survival"]
+```
+
+On Paper, use world names and put all lobby worlds under `root`. Legacy forced hosts written with `§` are converted to quoted hostnames with dots.
+
+Use `/nexauth reload` to validate both files and see what changed. If either fails validation, the running server keeps both previous versions. Use `/nexauth reload messages` or `/nexauth reload configuration` to load one file. Restart after changing servers, database connections, or integrations.
+
+Leave `revision` unchanged. NexAuth adds missing defaults when it loads a file. Before rewriting existing TOML it saves a sibling `.bak` copy. Complete files are left alone. Keep backups and old configuration files private because they may contain credentials.
 
 ## Local Development
 
@@ -85,6 +110,8 @@ tools/test-env/bin/paper-boundary.sh
 ```
 
 The matrix checks protocol/API boundary versions from Minecraft `1.20` through the latest Paper line instead of repeating every patch release.
+
+The storage tests also run against real MySQL, MariaDB and PostgreSQL servers when `NEXAUTH_TEST_DATABASES` is set; `NexAuthDatabaseServersTest` shows how to start them.
 
 ## Repository Layout
 

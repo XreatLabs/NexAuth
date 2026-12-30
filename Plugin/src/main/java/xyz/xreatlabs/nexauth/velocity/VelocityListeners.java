@@ -24,9 +24,12 @@ import java.lang.reflect.Field;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import net.kyori.adventure.text.Component;
+import xyz.xreatlabs.nexauth.api.BiHolder;
 import xyz.xreatlabs.nexauth.api.event.exception.EventCancelledException;
 import xyz.xreatlabs.nexauth.common.config.ConfigurationKeys;
 import xyz.xreatlabs.nexauth.common.listener.AuthenticListeners;
+import xyz.xreatlabs.nexauth.common.listener.PreLoginResult;
+import xyz.xreatlabs.nexauth.common.listener.PreLoginState;
 import xyz.xreatlabs.nexauth.common.util.GeneralUtil;
 
 public class VelocityListeners
@@ -78,6 +81,11 @@ public class VelocityListeners
 
   public VelocityListeners(VelocityNexAuth plugin) {
     super(plugin);
+  }
+
+  @Override
+  protected boolean isPremiumVerified(Player player) {
+    return player.isOnlineMode();
   }
 
   @Subscribe(order = PostOrder.LAST)
@@ -135,16 +143,21 @@ public class VelocityListeners
           return; // Player is coming from Floodgate
         }
       } catch (Exception e) {
-        plugin.getLogger().warn("Failed to check if player is coming from Floodgate.");
-        e.printStackTrace();
-        event.setResult(
-            PreLoginEvent.PreLoginComponentResult.denied(Component.text("Internal NexAuth error")));
+        plugin.getLogger().error("Failed to check if player is coming from Floodgate.", e);
+        event.setResult(PreLoginEvent.PreLoginComponentResult.denied(internalError()));
         return;
       }
     }
 
-    var result =
-        onPreLogin(event.getUsername(), event.getConnection().getRemoteAddress().getAddress());
+    PreLoginResult result;
+    try {
+      result =
+          onPreLogin(event.getUsername(), event.getConnection().getRemoteAddress().getAddress());
+    } catch (RuntimeException e) {
+      // Velocity would carry on without asking for encryption, which premium accounts rely on.
+      plugin.getLogger().error("Failed to check " + event.getUsername() + " before login", e);
+      result = new PreLoginResult(PreLoginState.DENIED, internalError(), null);
+    }
 
     event.setResult(
         switch (result.state()) {
@@ -159,7 +172,20 @@ public class VelocityListeners
 
   @Subscribe(order = PostOrder.LAST)
   public void chooseServer(PlayerChooseInitialServerEvent event) {
-    var server = chooseServer(event.getPlayer(), null, null);
+    BiHolder<Boolean, RegisteredServer> server;
+    try {
+      server = chooseServer(event.getPlayer(), null, null);
+    } catch (EventCancelledException e) {
+      return; // Another plugin takes care of it
+    } catch (RuntimeException e) {
+      // Velocity would send them to one of its default servers.
+      plugin
+          .getLogger()
+          .error("Failed to choose a server for " + event.getPlayer().getUsername(), e);
+      event.getPlayer().disconnect(internalError());
+      event.setInitialServer(null);
+      return;
+    }
 
     if (server.value() == null) {
       event
@@ -198,7 +224,7 @@ public class VelocityListeners
           if (server == null) throw new NoSuchElementException();
 
           event.setResult(KickedFromServerEvent.RedirectPlayer.create(server, message));
-        } catch (NoSuchElementException | EventCancelledException e) {
+        } catch (NoSuchElementException | EventCancelledException | IllegalStateException e) {
           event.setResult(KickedFromServerEvent.DisconnectPlayer.create(message));
         }
       }

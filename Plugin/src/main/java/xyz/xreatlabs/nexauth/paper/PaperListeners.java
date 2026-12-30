@@ -19,7 +19,6 @@ import com.github.retrooper.packetevents.wrapper.login.client.WrapperLoginClient
 import com.github.retrooper.packetevents.wrapper.login.client.WrapperLoginClientLoginStart;
 import com.github.retrooper.packetevents.wrapper.login.server.WrapperLoginServerApplyOptions;
 import com.github.retrooper.packetevents.wrapper.login.server.WrapperLoginServerEncryptionRequest;
-import io.github.retrooper.packetevents.util.SpigotReflectionUtil;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.net.*;
@@ -44,12 +43,12 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerLoginEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.spigotmc.event.player.PlayerSpawnLocationEvent;
+import xyz.xreatlabs.nexauth.api.BiHolder;
 import xyz.xreatlabs.nexauth.api.database.User;
+import xyz.xreatlabs.nexauth.api.event.exception.EventCancelledException;
 import xyz.xreatlabs.nexauth.common.AuthenticNexAuth;
 import xyz.xreatlabs.nexauth.common.config.ConfigurationKeys;
-import xyz.xreatlabs.nexauth.common.config.MessageKeys;
 import xyz.xreatlabs.nexauth.common.listener.AuthenticListeners;
-import xyz.xreatlabs.nexauth.common.util.GeneralUtil;
 import xyz.xreatlabs.nexauth.paper.protocol.ClientPublicKey;
 import xyz.xreatlabs.nexauth.paper.protocol.EncryptionUtil;
 import xyz.xreatlabs.nexauth.paper.protocol.KeyExchange;
@@ -59,9 +58,15 @@ import xyz.xreatlabs.nexauth.paper.protocol.ProtocolUtil;
 public class PaperListeners extends AuthenticListeners<PaperNexAuth, Player, World>
     implements Listener {
 
-  private static Method encryptMethod;
-  private static Method cipherMethod;
-  private static Method keyExchangeEncryptMethod;
+  /**
+   * How the server enables encryption before 26.4.
+   *
+   * @param encrypt takes the key, or two ciphers if there is a method to create them
+   * @param createCipher null when {@code encrypt} takes the key
+   */
+  private record EncryptionMethods(Method encrypt, Method createCipher) {}
+
+  private static volatile EncryptionMethods encryptionMethods;
 
   private final KeyPair keyPair = EncryptionUtil.generateKeyPair();
   private final Random random = new SecureRandom();
@@ -70,6 +75,11 @@ public class PaperListeners extends AuthenticListeners<PaperNexAuth, Player, Wor
   // 26.4+: verified logins waiting for the client to say it is ready to encrypt.
   private final Cache<String, PendingEncryption> awaitingAcknowledgement =
       Caffeine.newBuilder().expireAfterWrite(2, TimeUnit.MINUTES).build();
+
+  /** Names whose session Mojang confirmed, until the server gets to their login. */
+  private final Cache<String, Boolean> premiumVerified =
+      Caffeine.newBuilder().expireAfterWrite(2, TimeUnit.MINUTES).build();
+
   private final FloodgateHelper floodgateHelper;
   private final Cache<Player, String> ipCache;
   private final Cache<UUID, User> readOnlyUserCache;
@@ -93,7 +103,12 @@ public class PaperListeners extends AuthenticListeners<PaperNexAuth, Player, Wor
 
   @EventHandler
   public void onQuit(PlayerQuitEvent event) {
-    GeneralUtil.runAsync(() -> onPlayerDisconnect(event.getPlayer()));
+    var player = event.getPlayer();
+    if (!plugin.getAuthorizationProvider().isAuthorized(player)) {
+      player.setInvisible(false); // It would be saved with the player's data
+    }
+    // Must be done before the player can be back, who would lose the new session's state instead.
+    onPlayerDisconnect(player);
   }
 
   @EventHandler(priority = EventPriority.HIGHEST)
@@ -105,35 +120,36 @@ public class PaperListeners extends AuthenticListeners<PaperNexAuth, Player, Wor
   public void onJoin(PlayerJoinEvent event) {
     var data = readOnlyUserCache.getIfPresent(event.getPlayer().getUniqueId());
     if (data == null && !plugin.fromFloodgate(event.getPlayer().getName())) {
-      event.getPlayer().kick(Component.text("Internal error, please try again later."));
+      plugin.getAuthorizationProvider().hold(event.getPlayer());
+      event.getPlayer().kick(internalError());
       return;
     }
     readOnlyUserCache.invalidate(event.getPlayer().getUniqueId());
 
-    // Hide inventory for unauthenticated players
-    if (plugin.getInventoryListener() != null) {
+    onPostLogin(event.getPlayer(), data);
+
+    if (plugin.getInventoryListener() != null
+        && !plugin.getAuthorizationProvider().isAuthorized(event.getPlayer())) {
       plugin.getInventoryListener().hideInventory(event.getPlayer());
     }
-
-    onPostLogin(event.getPlayer(), data);
   }
 
   @EventHandler(priority = EventPriority.LOWEST)
   public void onPreLogin(AsyncPlayerPreLoginEvent event) {
     if (plugin.fromFloodgate(event.getName())) return;
 
-    var user = plugin.getDatabaseProvider().getByName(event.getName());
-
-    if (user == null) {
-      plugin
-          .getLogger()
-          .error(
-              "Failed to retrieve profile for user: "
-                  + event.getName()
-                  + " - database unavailable");
-      event.disallow(
-          AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
-          Component.text("Authentication service temporarily unavailable. Please try again."));
+    User user;
+    try {
+      user = plugin.getDatabaseProvider().getByName(event.getName());
+      if (user == null) {
+        throw new IllegalStateException("There is no account for this player");
+      }
+      if (user.autoLoginEnabled() && !premiumVerified.asMap().remove(event.getName(), true)) {
+        throw new IllegalStateException("The premium account was not verified");
+      }
+    } catch (RuntimeException e) {
+      plugin.getLogger().error("Failed to load the account of " + event.getName(), e);
+      event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, internalError());
       return;
     }
 
@@ -148,12 +164,23 @@ public class PaperListeners extends AuthenticListeners<PaperNexAuth, Player, Wor
   public void chooseWorld(PlayerSpawnLocationEvent event) {
     var ip = ipCache.getIfPresent(event.getPlayer());
     if (ip == null) {
-      event.getPlayer().kick(Component.text("Internal error, please try again later."));
+      event.getPlayer().kick(internalError());
       return;
     }
-    var world =
-        chooseServer(
-            event.getPlayer(), ip, readOnlyUserCache.getIfPresent(event.getPlayer().getUniqueId()));
+    BiHolder<Boolean, World> world;
+    try {
+      world =
+          chooseServer(
+              event.getPlayer(),
+              ip,
+              readOnlyUserCache.getIfPresent(event.getPlayer().getUniqueId()));
+    } catch (EventCancelledException e) {
+      return; // Another plugin takes care of it
+    } catch (RuntimeException e) {
+      plugin.getLogger().error("Failed to choose a world for " + event.getPlayer().getName(), e);
+      event.getPlayer().kick(internalError());
+      return;
+    }
     ipCache.invalidate(event.getPlayer());
     spawnLocationCache.invalidate(event.getPlayer());
     if (world.value() == null) {
@@ -187,37 +214,9 @@ public class PaperListeners extends AuthenticListeners<PaperNexAuth, Player, Wor
     }
   }
 
-  /* Commented out when migrating to PacketEvents
-  //Unused, might be useful in the future
-  public void setUUID(Player player, String username) {
-      var profile = plugin.getDatabaseProvider().getByName(username);
-
-      try {
-          var network = getNetworkManager(player);
-
-          var clazz = network.getClass();
-          var accessor = Accessors.getFieldAccessorOrNull(clazz, "spoofedUUID", UUID.class);
-          accessor.set(network, profile.getUuid());
-      } catch (Exception e) {
-          e.printStackTrace();
-          kickPlayer("Internal error", player);
-      }
-  }*/
-
   public void asyncPacketReceive(PacketReceiveEvent event) {
     var user = event.getUser();
     var type = event.getPacketType();
-
-    plugin
-        .getLogger()
-        .debug(
-            "Packet received "
-                + type
-                + " from "
-                + user.getName()
-                + " ("
-                + user.getAddress().toString()
-                + ")");
 
     if (type == PacketType.Login.Client.LOGIN_START) {
       var packet = new WrapperLoginClientLoginStart(event);
@@ -253,8 +252,8 @@ public class PaperListeners extends AuthenticListeners<PaperNexAuth, Player, Wor
                 });
       }
 
-      if (Bukkit.getPlayer(username) != null) {
-        kickPlayer(plugin.getMessages().getMessage(MessageKeys.KICK_ALREADY_CONNECTED.key()), user);
+      if (Bukkit.getPlayerExact(username) != null) {
+        kickPlayer(plugin.getMessages().getMessage("kick-already-connected"), user);
         return;
       }
 
@@ -299,8 +298,8 @@ public class PaperListeners extends AuthenticListeners<PaperNexAuth, Player, Wor
                 .error(
                     "Failed to send encryption begin packet for player "
                         + username
-                        + "! Kicking player.");
-            e.printStackTrace();
+                        + "! Kicking player.",
+                    e);
             kickPlayer("Internal error", user);
           }
         }
@@ -383,6 +382,10 @@ public class PaperListeners extends AuthenticListeners<PaperNexAuth, Player, Wor
         () -> {
           try {
             asyncPacketReceive(copy);
+          } catch (RuntimeException e) {
+            // Without an answer the client would wait until it times out.
+            plugin.getLogger().error("Failed to handle the login of " + user.getName(), e);
+            kickPlayer(internalError(), user);
           } finally {
             copy.cleanUp();
           }
@@ -431,6 +434,7 @@ public class PaperListeners extends AuthenticListeners<PaperNexAuth, Player, Wor
     AuthenticNexAuth.EXECUTOR.execute(
         () -> {
           if (verifySession(data.username(), serverId, user)) {
+            premiumVerified.put(data.username(), true);
             receiveFakeStartPacket(data.username(), data.publicKey(), channel, data.uuid());
           }
         });
@@ -461,30 +465,30 @@ public class PaperListeners extends AuthenticListeners<PaperNexAuth, Player, Wor
       Object channel) {
     var session = pending.session();
     try {
-      if (keyExchangeEncryptMethod == null) {
-        keyExchangeEncryptMethod =
-            Reflection.getMethod(
-                SpigotReflectionUtil.getNetworkManagers().get(0).getClass(),
-                "setEncryptionKey",
-                SecretKey.class,
-                IvParameterSpec.class,
-                SecretKey.class,
-                IvParameterSpec.class);
-      }
+      var networkManager = ProtocolUtil.findNetworkManager(channel);
+      var encrypt =
+          Reflection.getMethod(
+              networkManager.getClass(),
+              "setEncryptionKey",
+              SecretKey.class,
+              IvParameterSpec.class,
+              SecretKey.class,
+              IvParameterSpec.class);
       // Argument order is the server's: inbound key and IV first, then outbound.
-      keyExchangeEncryptMethod.invoke(
-          ProtocolUtil.findNetworkManager(channel),
+      encrypt.invoke(
+          networkManager,
           session.clientToServerKey(),
           session.clientToServerIv(),
           session.serverToClientKey(),
           session.serverToClientIv());
     } catch (Exception e) {
-      e.printStackTrace();
+      plugin.getLogger().error("Couldn't enable encryption", e);
       kickPlayer("Couldn't enable encryption", user);
       return;
     }
 
     var data = pending.data();
+    premiumVerified.put(data.username(), true);
     AuthenticNexAuth.EXECUTOR.execute(
         () -> receiveFakeStartPacket(data.username(), data.publicKey(), channel, data.uuid()));
   }
@@ -571,57 +575,57 @@ public class PaperListeners extends AuthenticListeners<PaperNexAuth, Player, Wor
       com.github.retrooper.packetevents.protocol.player.User user,
       Object channel)
       throws IllegalArgumentException {
-    // Initialize method reflections
-    if (encryptMethod == null) {
-      Class<?> networkManagerClass = SpigotReflectionUtil.getNetworkManagers().get(0).getClass();
-
-      // Try to get the old (pre MC 1.16.4) encryption method
-      encryptMethod = Reflection.getMethod(networkManagerClass, "setupEncryption", SecretKey.class);
-
-      if (encryptMethod == null) {
-        // Try to get the new encryption method
-        encryptMethod =
-            Reflection.getMethod(networkManagerClass, "setEncryptionKey", SecretKey.class);
-      }
-
-      if (encryptMethod == null) {
-        // Get the 1.16.4-1.21.0 encryption method
-        encryptMethod =
-            Reflection.getMethod(
-                networkManagerClass, "setEncryptionKey", Cipher.class, Cipher.class);
-
-        // Get the needed Cipher helper method (used to generate ciphers from login key)
-        var encryptionClass = resolveEncryptionClass();
-        cipherMethod = Reflection.getMethod(encryptionClass, "a", int.class, Key.class);
-        if (cipherMethod == null) {
-          cipherMethod = Reflection.getMethod(encryptionClass, "getCipher", int.class, Key.class);
-        }
-      }
-    }
-
     try {
       Object networkManager = ProtocolUtil.findNetworkManager(channel);
 
-      // If cipherMethod is null - use old encryption (pre MC 1.16.4), otherwise use the new cipher
-      // one
-      if (cipherMethod == null) {
-        // Encrypt/decrypt packet flow, this behaviour is expected by the client
-        encryptMethod.invoke(networkManager, loginKey);
-      } else {
-        // Create ciphers from login key
-        Object decryptionCipher = cipherMethod.invoke(null, Cipher.DECRYPT_MODE, loginKey);
-        Object encryptionCipher = cipherMethod.invoke(null, Cipher.ENCRYPT_MODE, loginKey);
-
-        // Encrypt/decrypt packet flow, this behaviour is expected by the client
-        encryptMethod.invoke(networkManager, decryptionCipher, encryptionCipher);
+      var methods = encryptionMethods;
+      if (methods == null) {
+        // Looking them up twice at the same time does no harm
+        methods = findEncryptionMethods(networkManager.getClass());
+        encryptionMethods = methods;
       }
-    } catch (Exception ex) {
+
+      // Encrypt/decrypt packet flow, this behaviour is expected by the client
+      if (methods.createCipher() == null) {
+        methods.encrypt().invoke(networkManager, loginKey);
+      } else {
+        methods
+            .encrypt()
+            .invoke(
+                networkManager,
+                methods.createCipher().invoke(null, Cipher.DECRYPT_MODE, loginKey),
+                methods.createCipher().invoke(null, Cipher.ENCRYPT_MODE, loginKey));
+      }
+    } catch (Exception e) {
+      plugin.getLogger().error("Couldn't enable encryption", e);
       kickPlayer("Couldn't enable encryption", user);
-      ex.printStackTrace();
       return false;
     }
 
     return true;
+  }
+
+  private static EncryptionMethods findEncryptionMethods(Class<?> networkManager) {
+    // Before 1.16.4
+    var encrypt = Reflection.getMethod(networkManager, "setupEncryption", SecretKey.class);
+    if (encrypt == null) {
+      // Since 1.21.1
+      encrypt = Reflection.getMethod(networkManager, "setEncryptionKey", SecretKey.class);
+    }
+    if (encrypt != null) {
+      return new EncryptionMethods(encrypt, null);
+    }
+
+    encrypt = Reflection.getMethod(networkManager, "setEncryptionKey", Cipher.class, Cipher.class);
+    var encryptionClass = resolveEncryptionClass();
+    var createCipher = Reflection.getMethod(encryptionClass, "a", int.class, Key.class);
+    if (createCipher == null) {
+      createCipher = Reflection.getMethod(encryptionClass, "getCipher", int.class, Key.class);
+    }
+    if (encrypt == null || createCipher == null) {
+      throw new IllegalStateException("Cannot find how this server enables encryption");
+    }
+    return new EncryptionMethods(encrypt, createCipher);
   }
 
   private static Class<?> resolveEncryptionClass() {

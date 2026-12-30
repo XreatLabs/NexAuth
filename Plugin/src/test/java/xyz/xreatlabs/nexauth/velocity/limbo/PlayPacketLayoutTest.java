@@ -10,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
-import java.io.IOException;
 import java.util.HexFormat;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -25,9 +24,9 @@ class PlayPacketLayoutTest {
 
   @ParameterizedTest
   @ValueSource(ints = {775, 776, 777, 778, 779})
-  void joinGameMatchesTheClientLayout(int protocol) throws IOException {
+  void joinGameMatchesTheClientLayout(int protocol) {
     ByteBuf buf = Unpooled.buffer();
-    new JoinGameData(RegistryData.get()).write(buf, protocol);
+    JoinGameData.write(buf, protocol);
 
     assertEquals(0, buf.readInt(), "entity id");
     assertFalse(buf.readBoolean(), "hardcore");
@@ -70,7 +69,7 @@ class PlayPacketLayoutTest {
   @ValueSource(ints = {775, 776, 777, 778, 779})
   void emptyChunkEndsWithTheLightDataOfItsVersion(int protocol) {
     ByteBuf buf = Unpooled.buffer();
-    new PacketEmptyChunk(0, 0).write(buf, protocol);
+    LimboPackets.emptyChunk(buf, protocol, 0, 0);
 
     // Four bit sets and two empty update lists; bit sets became byte arrays in 26.3.
     String light = protocol >= 777 ? "00000003ffff030000" : "00000001000000000003ffff0000";

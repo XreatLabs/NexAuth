@@ -27,7 +27,7 @@ public record StatusSnapshotProvider(
             plugin.getFailurePolicyMode().name(),
             plugin.multiProxyEnabled(),
             plugin.getEmailHandler() != null,
-            plugin.getTOTPProvider() != null,
+            plugin.getTOTPProvider() != null && plugin.getImageProjector() != null,
             plugin.getLimboIntegration() != null,
             plugin.getPlatformHandle().getProxyData(),
             plugin.getAuthMetrics().toJson())

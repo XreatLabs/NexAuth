@@ -17,6 +17,7 @@ import xyz.xreatlabs.nexauth.api.database.User;
 import xyz.xreatlabs.nexauth.api.database.connector.SQLDatabaseConnector;
 import xyz.xreatlabs.nexauth.common.database.AuthenticUser;
 import xyz.xreatlabs.nexauth.common.util.CryptoUtil;
+import xyz.xreatlabs.nexauth.common.util.GeneralUtil;
 
 public class LimboAuthSQLMigrateReadProvider extends SQLMigrateReadProvider {
 
@@ -49,11 +50,10 @@ public class LimboAuthSQLMigrateReadProvider extends SQLMigrateReadProvider {
               if (lastNickname == null) continue; // Yes this may happen
 
               if (uniqueIdString == null || uniqueIdString.isBlank()) {
-                uniqueIdString =
-                    UUID.nameUUIDFromBytes(("OfflinePlayer:" + lastNickname).getBytes()).toString();
+                uniqueIdString = GeneralUtil.getCrackedUUIDFromName(lastNickname).toString();
               }
 
-              if (premiumIdString.isEmpty()) {
+              if (premiumIdString != null && premiumIdString.isBlank()) {
                 premiumIdString = null;
               }
 

@@ -34,7 +34,7 @@ public record DoctorService(List<DoctorCheck> checks) {
                 plugin.getDatabaseProvider(), plugin.getRuntimeDatabaseConnector()),
             new IntegrationDoctorCheck(
                 plugin.getEmailHandler() != null,
-                plugin.getTOTPProvider() != null,
+                plugin.getTOTPProvider() != null && plugin.getImageProjector() != null,
                 plugin.getLimboIntegration() != null,
                 plugin.getPlatformHandle().getProxyData())));
   }

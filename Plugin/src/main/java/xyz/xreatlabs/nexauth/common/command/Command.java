@@ -17,8 +17,10 @@ import xyz.xreatlabs.nexauth.api.crypto.CryptoProvider;
 import xyz.xreatlabs.nexauth.api.crypto.HashedPassword;
 import xyz.xreatlabs.nexauth.api.database.ReadWriteDatabaseProvider;
 import xyz.xreatlabs.nexauth.api.database.User;
+import xyz.xreatlabs.nexauth.api.event.events.WrongPasswordEvent;
 import xyz.xreatlabs.nexauth.common.AuthenticNexAuth;
 import xyz.xreatlabs.nexauth.common.authorization.AuthenticAuthorizationProvider;
+import xyz.xreatlabs.nexauth.common.event.events.AuthenticWrongPasswordEvent;
 import xyz.xreatlabs.nexauth.common.util.GeneralUtil;
 
 public class Command<P> extends BaseCommand {
@@ -57,6 +59,30 @@ public class Command<P> extends BaseCommand {
 
   protected CryptoProvider getCrypto(HashedPassword password) {
     return plugin.getCryptoProvider(password.algo());
+  }
+
+  /**
+   * Requires the player's current password. A wrong one is reported, so that it counts towards the
+   * lockout.
+   */
+  protected void checkPassword(
+      User user, P player, String password, WrongPasswordEvent.AuthenticationSource source) {
+    var hashed = user.getHashedPassword();
+    if (hashed == null) {
+      throw new InvalidCommandArgument(getMessage("error-no-password"));
+    }
+    var crypto = getCrypto(hashed);
+    if (crypto == null) {
+      throw new InvalidCommandArgument(getMessage("error-password-corrupted"));
+    }
+    if (!crypto.matches(password, hashed)) {
+      plugin
+          .getEventProvider()
+          .unsafeFire(
+              plugin.getEventTypes().wrongPassword,
+              new AuthenticWrongPasswordEvent<>(user, player, plugin, source));
+      throw new InvalidCommandArgument(getMessage("error-password-wrong"));
+    }
   }
 
   public CompletionStage<Void> runAsync(Runnable runnable) {

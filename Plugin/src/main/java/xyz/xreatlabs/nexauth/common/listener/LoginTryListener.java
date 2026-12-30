@@ -8,6 +8,7 @@ package xyz.xreatlabs.nexauth.common.listener;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import xyz.xreatlabs.nexauth.api.event.events.AuthenticatedEvent;
 import xyz.xreatlabs.nexauth.api.event.events.WrongPasswordEvent;
@@ -15,130 +16,147 @@ import xyz.xreatlabs.nexauth.api.event.events.WrongPasswordEvent.AuthenticationS
 import xyz.xreatlabs.nexauth.common.AuthenticNexAuth;
 import xyz.xreatlabs.nexauth.common.command.InvalidCommandArgument;
 import xyz.xreatlabs.nexauth.common.config.ConfigurationKeys;
+import xyz.xreatlabs.nexauth.common.config.PluginConfiguration;
 
+/**
+ * Limits password guessing.
+ *
+ * <p>{@code max-login-attempts} counts per connection and starts over when the player rejoins, as
+ * the configuration promises. The lockout and the backoff belong to the account and the address the
+ * attempts came from, so that reconnecting does not reset them, and an attacker cannot lock the
+ * owner of the account out from elsewhere.
+ */
 public class LoginTryListener<P, S> {
+
+  private record Origin(UUID account, String address) {}
+
+  private record Failures(int count, long blockedUntil) {}
 
   private final AuthenticNexAuth<P, S> plugin;
   private final Cache<P, Integer> loginTries;
-  private final Cache<P, Integer> securityFailures;
-  private final Cache<P, Long> lockoutUntil;
-  private final Cache<P, Long> backoffUntil;
+  private final Cache<Origin, Failures> failures;
 
-  public LoginTryListener(AuthenticNexAuth<P, S> libreLogin) {
-    this.plugin = libreLogin;
+  public LoginTryListener(AuthenticNexAuth<P, S> plugin) {
+    this.plugin = plugin;
+    var configuration = plugin.getConfiguration();
     this.loginTries =
         Caffeine.newBuilder()
             .expireAfterAccess(
-                plugin
-                    .getConfiguration()
-                    .get(ConfigurationKeys.MILLISECONDS_TO_EXPIRE_LOGIN_ATTEMPTS),
+                Math.max(
+                    1, configuration.get(ConfigurationKeys.MILLISECONDS_TO_EXPIRE_LOGIN_ATTEMPTS)),
                 TimeUnit.MILLISECONDS)
             .build();
-    this.securityFailures =
+    this.failures =
         Caffeine.newBuilder()
-            .expireAfterAccess(
-                plugin.getConfiguration().get(ConfigurationKeys.SECURITY_LOGIN_LOCKOUT_DURATION_MS),
+            .expireAfterWrite(
+                Math.max(
+                    1,
+                    Math.max(
+                        configuration.get(ConfigurationKeys.SECURITY_LOGIN_LOCKOUT_DURATION_MS),
+                        configuration.get(ConfigurationKeys.SECURITY_LOGIN_BACKOFF_MAX_MS))),
                 TimeUnit.MILLISECONDS)
             .build();
-    this.lockoutUntil =
-        Caffeine.newBuilder()
-            .expireAfterAccess(
-                plugin.getConfiguration().get(ConfigurationKeys.SECURITY_LOGIN_LOCKOUT_DURATION_MS),
-                TimeUnit.MILLISECONDS)
-            .build();
-    this.backoffUntil =
-        Caffeine.newBuilder()
-            .expireAfterAccess(
-                plugin.getConfiguration().get(ConfigurationKeys.SECURITY_LOGIN_BACKOFF_MAX_MS),
-                TimeUnit.MILLISECONDS)
-            .build();
-    libreLogin
-        .getEventProvider()
-        .subscribe(libreLogin.getEventTypes().wrongPassword, this::onWrongPassword);
-    libreLogin
-        .getEventProvider()
-        .subscribe(libreLogin.getEventTypes().authenticated, this::onAuthenticated);
+
+    var events = plugin.getEventProvider();
+    events.subscribe(events.getTypes().wrongPassword, this::onWrongPassword);
+    events.subscribe(events.getTypes().authenticated, this::onAuthenticated);
   }
 
-  private void onWrongPassword(WrongPasswordEvent<P, S> wrongPasswordEvent) {
-    AuthenticationSource source = wrongPasswordEvent.getSource();
-    if (source != AuthenticationSource.LOGIN && source != AuthenticationSource.TOTP) return;
-
-    var player = wrongPasswordEvent.getPlayer();
-
-    if (plugin.getConfiguration().get(ConfigurationKeys.MAX_LOGIN_ATTEMPTS) != -1) {
-      int currentLoginTry = loginTries.asMap().merge(player, 1, Integer::sum);
-      if (currentLoginTry >= plugin.getConfiguration().get(ConfigurationKeys.MAX_LOGIN_ATTEMPTS)) {
-        String kickMessage =
-            source == AuthenticationSource.LOGIN
-                ? "kick-error-password-wrong"
-                : "kick-error-totp-wrong";
-        plugin.getPlatformHandle().kick(player, plugin.getMessages().getMessage(kickMessage));
-      }
-    }
-
-    int securityFailureCount = securityFailures.asMap().merge(player, 1, Integer::sum);
-
-    if (plugin.getConfiguration().get(ConfigurationKeys.SECURITY_LOGIN_LOCKOUT_ENABLED)) {
-      var threshold =
-          Math.max(
-              1, plugin.getConfiguration().get(ConfigurationKeys.SECURITY_LOGIN_LOCKOUT_THRESHOLD));
-      var duration =
-          Math.max(
-              1,
-              plugin.getConfiguration().get(ConfigurationKeys.SECURITY_LOGIN_LOCKOUT_DURATION_MS));
-
-      if (securityFailureCount >= threshold) {
-        lockoutUntil.put(player, System.currentTimeMillis() + duration);
-        String kickMessage =
-            source == AuthenticationSource.LOGIN
-                ? "kick-error-password-wrong"
-                : "kick-error-totp-wrong";
-        plugin.getPlatformHandle().kick(player, plugin.getMessages().getMessage(kickMessage));
-      }
-    }
-
-    if (plugin.getConfiguration().get(ConfigurationKeys.SECURITY_LOGIN_BACKOFF_ENABLED)) {
-      var initial =
-          Math.max(
-              1,
-              plugin.getConfiguration().get(ConfigurationKeys.SECURITY_LOGIN_BACKOFF_INITIAL_MS));
-      var max =
-          Math.max(
-              initial,
-              plugin.getConfiguration().get(ConfigurationKeys.SECURITY_LOGIN_BACKOFF_MAX_MS));
-      var multiplier =
-          Math.max(
-              1,
-              plugin.getConfiguration().get(ConfigurationKeys.SECURITY_LOGIN_BACKOFF_MULTIPLIER));
-
-      long delay = initial;
-      for (int i = 1; i < securityFailureCount; i++) {
-        delay = Math.min(max, delay * multiplier);
-      }
-      backoffUntil.put(player, System.currentTimeMillis() + delay);
-    }
+  private Origin origin(P player) {
+    var platform = plugin.getPlatformHandle();
+    return new Origin(platform.getUUIDForPlayer(player), platform.getIP(player));
   }
 
-  public void ensureCanAttempt(P player) {
+  private void onWrongPassword(WrongPasswordEvent<P, S> event) {
+    var configuration = plugin.getConfiguration();
+    var player = event.getPlayer();
+    var source = event.getSource();
     var now = System.currentTimeMillis();
 
-    var lockout = lockoutUntil.getIfPresent(player);
-    if (lockout != null && lockout > now) {
-      throw new InvalidCommandArgument(plugin.getMessages().getMessage("error-throttle"));
+    // Guessing the password of a logged in player, for example in /changepassword, counts as well.
+    var updated =
+        failures
+            .asMap()
+            .compute(
+                origin(player),
+                (origin, previous) -> {
+                  int count = previous == null ? 1 : previous.count() + 1;
+                  return new Failures(count, now + blockDuration(configuration, count));
+                });
+    boolean lockedOut =
+        configuration.get(ConfigurationKeys.SECURITY_LOGIN_LOCKOUT_ENABLED)
+            && updated.count() >= lockoutThreshold(configuration);
+
+    boolean outOfAttempts = false;
+    if (source == AuthenticationSource.LOGIN || source == AuthenticationSource.TOTP) {
+      int attempts = loginTries.asMap().merge(player, 1, Integer::sum);
+      int allowed = configuration.get(ConfigurationKeys.MAX_LOGIN_ATTEMPTS);
+      outOfAttempts = allowed != -1 && attempts >= allowed;
     }
 
-    var backoff = backoffUntil.getIfPresent(player);
-    if (backoff != null && backoff > now) {
+    if (lockedOut || outOfAttempts) {
+      plugin
+          .getPlatformHandle()
+          .kick(
+              player,
+              plugin
+                  .getMessages()
+                  .getMessage(
+                      source == AuthenticationSource.TOTP
+                          ? "kick-error-totp-wrong"
+                          : "kick-error-password-wrong"));
+    }
+  }
+
+  private static int lockoutThreshold(PluginConfiguration configuration) {
+    return Math.max(1, configuration.get(ConfigurationKeys.SECURITY_LOGIN_LOCKOUT_THRESHOLD));
+  }
+
+  /** How long to refuse attempts after the given number of failures in a row. */
+  static long blockDuration(PluginConfiguration configuration, int failures) {
+    long duration = 0;
+    if (configuration.get(ConfigurationKeys.SECURITY_LOGIN_LOCKOUT_ENABLED)
+        && failures >= lockoutThreshold(configuration)) {
+      duration =
+          Math.max(1, configuration.get(ConfigurationKeys.SECURITY_LOGIN_LOCKOUT_DURATION_MS));
+    }
+    if (configuration.get(ConfigurationKeys.SECURITY_LOGIN_BACKOFF_ENABLED)) {
+      duration =
+          Math.max(
+              duration,
+              backoff(
+                  configuration.get(ConfigurationKeys.SECURITY_LOGIN_BACKOFF_INITIAL_MS),
+                  configuration.get(ConfigurationKeys.SECURITY_LOGIN_BACKOFF_MULTIPLIER),
+                  configuration.get(ConfigurationKeys.SECURITY_LOGIN_BACKOFF_MAX_MS),
+                  failures));
+    }
+    return duration;
+  }
+
+  static long backoff(long initial, long multiplier, long max, int failures) {
+    initial = Math.max(1, initial);
+    max = Math.max(initial, max);
+    if (multiplier <= 1) return initial;
+
+    long delay = initial;
+    for (int i = 1; i < failures && delay < max; i++) {
+      delay = Math.min(max, delay * multiplier);
+    }
+    return delay;
+  }
+
+  /** Refuses the attempt while the player is locked out or has to wait. */
+  public void ensureCanAttempt(P player) {
+    var previous = failures.getIfPresent(origin(player));
+    if (previous != null && previous.blockedUntil() > System.currentTimeMillis()) {
       throw new InvalidCommandArgument(plugin.getMessages().getMessage("error-throttle"));
     }
   }
 
-  private void onAuthenticated(AuthenticatedEvent<P, S> authenticatedEvent) {
-    var player = authenticatedEvent.getPlayer();
+  private void onAuthenticated(AuthenticatedEvent<P, S> event) {
+    var player = event.getPlayer();
+    if (player == null) return;
     loginTries.invalidate(player);
-    securityFailures.invalidate(player);
-    lockoutUntil.invalidate(player);
-    backoffUntil.invalidate(player);
+    failures.invalidate(origin(player));
   }
 }

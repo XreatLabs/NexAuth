@@ -11,7 +11,6 @@ import static org.junit.jupiter.api.Assertions.*;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
-import java.io.IOException;
 import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.kyori.adventure.nbt.IntBinaryTag;
 import net.kyori.adventure.nbt.ListBinaryTag;
@@ -22,7 +21,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 class RegistryDataTest {
 
   @Test
-  void everyLegacyCodecResourceLoadsAndContainsDimensionType() throws IOException {
+  void everyLegacyCodecResourceLoadsAndContainsDimensionType() {
     RegistryData data = RegistryData.get();
 
     // 735-736 (1.16-1.16.1) codecs are the pre-1.16.2 shape: a top-level "dimension" list tag
@@ -46,15 +45,15 @@ class RegistryDataTest {
   }
 
   @Test
-  void configurationLegacyUsesCodec120() throws IOException {
+  void configurationLegacyUsesCodec120() {
     RegistryData data = RegistryData.get();
 
-    CompoundBinaryTag codec = data.codecConfigurationLegacy(764);
+    CompoundBinaryTag codec = data.codecConfigurationLegacy();
     assertTrue(codec.keySet().contains("minecraft:dimension_type"));
   }
 
   @Test
-  void protocol760UsesThe1_19_1Codec() throws IOException {
+  void protocol760UsesThe1_19_1Codec() {
     RegistryData data = RegistryData.get();
 
     // 1.19.1/1.19.2 (760) reworked minecraft:chat_type; feeding them codec_1_19 gets rejected.
@@ -76,7 +75,7 @@ class RegistryDataTest {
   }
 
   @Test
-  void configurationModernSelectsPerBracket() throws IOException {
+  void configurationModernSelectsPerBracket() {
     RegistryData data = RegistryData.get();
 
     // Each ≥766 protocol must resolve to a codec with dimension_type; spot-check that the
@@ -90,7 +89,7 @@ class RegistryDataTest {
   }
 
   @Test
-  void dimensionIdFallsInTheEndForModernProtocols() throws IOException {
+  void dimensionIdFallsInTheEndForModernProtocols() {
     RegistryData data = RegistryData.get();
 
     for (int protocol : new int[] {766, 767, 768, 769, 770, 771, 772, 773, 774, 775, 776}) {
@@ -100,7 +99,7 @@ class RegistryDataTest {
   }
 
   @Test
-  void dimensionElementResolvesTheEnd() throws IOException {
+  void dimensionElementResolvesTheEnd() {
     RegistryData data = RegistryData.get();
 
     CompoundBinaryTag element = data.dimensionElement(758, JoinGameData.DIMENSION_NAME);
@@ -108,7 +107,7 @@ class RegistryDataTest {
   }
 
   @Test
-  void tagsWriteProducesBytesForEveryBracket() throws IOException {
+  void tagsWriteProducesBytesForEveryBracket() {
     RegistryData data = RegistryData.get();
 
     for (int protocol : new int[] {766, 767, 768, 769, 770, 771, 772}) {
@@ -123,7 +122,7 @@ class RegistryDataTest {
   }
 
   @Test
-  void registryEntriesExposeNamesAndElements() throws IOException {
+  void registryEntriesExposeNamesAndElements() {
     RegistryData data = RegistryData.get();
     CompoundBinaryTag codec = data.codecConfigurationModern(766);
 
@@ -136,7 +135,7 @@ class RegistryDataTest {
   }
 
   @Test
-  void dimensionTypeEntriesAreListShaped() throws IOException {
+  void dimensionTypeEntriesAreListShaped() {
     RegistryData data = RegistryData.get();
     CompoundBinaryTag codec = data.codecConfigurationModern(766);
 
@@ -147,7 +146,7 @@ class RegistryDataTest {
   /** Protocols whose registry data was captured from the matching vanilla server. */
   @ParameterizedTest
   @ValueSource(ints = {773, 774, 775, 776, 777, 778, 779})
-  void capturedProtocolsCarryCompleteRegistriesAndTags(int protocol) throws IOException {
+  void capturedProtocolsCarryCompleteRegistriesAndTags(int protocol) {
     RegistryData data = RegistryData.get();
     CompoundBinaryTag codec = data.codecConfigurationModern(protocol);
 
@@ -165,7 +164,7 @@ class RegistryDataTest {
   }
 
   @Test
-  void newestProtocolHasItsOwnRegistryData() throws IOException {
+  void newestProtocolHasItsOwnRegistryData() {
     RegistryData data = RegistryData.get();
 
     // Fails when a packetevents bump adds a protocol nobody has captured registries for.

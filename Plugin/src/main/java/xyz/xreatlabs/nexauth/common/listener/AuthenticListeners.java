@@ -29,8 +29,7 @@ import xyz.xreatlabs.nexauth.common.event.events.AuthenticAuthenticatedEvent;
 
 public class AuthenticListeners<Plugin extends AuthenticNexAuth<P, S>, P, S> {
 
-  @SuppressWarnings("RegExpSimplifiable") // I don't believe you
-  private static final Pattern NAME_PATTERN = Pattern.compile("[a-zA-Z0-9_]*");
+  private static final Pattern NAME_PATTERN = Pattern.compile("[a-zA-Z0-9_]{1,16}");
 
   protected final Plugin plugin;
   protected final PlatformHandle<P, S> platformHandle;
@@ -40,29 +39,49 @@ public class AuthenticListeners<Plugin extends AuthenticNexAuth<P, S>, P, S> {
     platformHandle = plugin.getPlatformHandle();
   }
 
-  protected void onPostLogin(P player, User user) {
-    var ip = platformHandle.getIP(player);
-    var uuid = platformHandle.getUUIDForPlayer(player);
-    if (plugin.fromFloodgate(uuid)) return;
+  /**
+   * Whether the player proved to own the premium account of their name. Platforms that can tell
+   * after the login has finished should override this.
+   */
+  protected boolean isPremiumVerified(P player) {
+    return true;
+  }
 
-    if (user == null) {
-      user = plugin.getUserForPlayer(player);
-    }
+  protected void onPostLogin(P player, @Nullable User user) {
+    if (plugin.fromFloodgate(platformHandle.getUUIDForPlayer(player))) return;
 
-    if (user == null) {
+    // Until proven otherwise nobody is logged in, not even when something below goes wrong.
+    plugin.getAuthorizationProvider().hold(player);
+    try {
+      if (user == null) {
+        user = plugin.getUserForPlayer(player);
+      }
+      if (user == null) {
+        throw new IllegalStateException("There is no account for this player");
+      }
+      if (user.autoLoginEnabled() && !isPremiumVerified(player)) {
+        throw new IllegalStateException("The premium account was not verified");
+      }
+      authenticate(player, user);
+    } catch (RuntimeException e) {
       plugin
           .getLogger()
           .error(
-              "Failed to load authentication data for player "
-                  + platformHandle.getUsernameForPlayer(player)
-                  + " after login; skipping NexAuth tracking for this session.");
-      return;
+              "Could not load the account of %s, disconnecting them"
+                  .formatted(platformHandle.getUsernameForPlayer(player)),
+              e);
+      plugin.getAuthorizationProvider().hold(player);
+      platformHandle.kick(player, internalError());
     }
+  }
 
-    var sessionTime =
-        Duration.ofSeconds(plugin.getConfiguration().get(ConfigurationKeys.SESSION_TIMEOUT));
+  protected Component internalError() {
+    return plugin.getMessages().getMessage("kick-internal-error");
+  }
 
+  private void authenticate(P player, User user) {
     if (user.autoLoginEnabled()) {
+      plugin.getAuthorizationProvider().stopTracking(player);
       var audience = plugin.getPlatformHandle().getAudienceForPlayer(player);
       PremiumAutoLoginFeedback.notify(
           audience,
@@ -80,13 +99,8 @@ public class AuthenticListeners<Plugin extends AuthenticNexAuth<P, S>, P, S> {
               plugin.getEventTypes().authenticated,
               new AuthenticAuthenticatedEvent<>(
                   user, player, plugin, AuthenticatedEvent.AuthenticationReason.PREMIUM));
-    } else if (sessionTime != null
-        && user.getLastAuthentication() != null
-        && ip.equals(user.getIp())
-        && user.getLastAuthentication()
-            .toLocalDateTime()
-            .plus(sessionTime)
-            .isAfter(LocalDateTime.now())) {
+    } else if (hasSession(user, platformHandle.getIP(player))) {
+      plugin.getAuthorizationProvider().stopTracking(player);
       plugin.delay(
           () ->
               plugin
@@ -106,8 +120,16 @@ public class AuthenticListeners<Plugin extends AuthenticNexAuth<P, S>, P, S> {
 
     user.setLastSeen(Timestamp.valueOf(LocalDateTime.now()));
 
-    var finalUser = user;
-    plugin.delay(() -> plugin.getDatabaseProvider().updateUser(finalUser), 0);
+    plugin.delay(() -> plugin.getDatabaseProvider().updateUser(user), 0);
+  }
+
+  /** Whether the player logged in recently enough, from the same address, to skip it this time. */
+  private boolean hasSession(User user, String ip) {
+    var lastAuthentication = user.getLastAuthentication();
+    if (lastAuthentication == null || ip == null || !ip.equals(user.getIp())) return false;
+
+    long seconds = plugin.getConfiguration().get(ConfigurationKeys.SESSION_TIMEOUT);
+    return lastAuthentication.toLocalDateTime().plusSeconds(seconds).isAfter(LocalDateTime.now());
   }
 
   protected void onPlayerDisconnect(P player) {
@@ -116,7 +138,7 @@ public class AuthenticListeners<Plugin extends AuthenticNexAuth<P, S>, P, S> {
   }
 
   protected PreLoginResult onPreLogin(String username, InetAddress address) {
-    if (username.length() > 16 || !NAME_PATTERN.matcher(username).matches()) {
+    if (!NAME_PATTERN.matcher(username).matches()) {
       return new PreLoginResult(
           PreLoginState.DENIED, plugin.getMessages().getMessage("kick-illegal-username"), null);
     }
@@ -132,8 +154,7 @@ public class AuthenticListeners<Plugin extends AuthenticNexAuth<P, S>, P, S> {
             default -> {
               plugin
                   .getLogger()
-                  .error("Encountered an exception while communicating with the Mojang API!");
-              e.printStackTrace();
+                  .error("Encountered an exception while communicating with the Mojang API!", e);
               yield plugin.getMessages().getMessage("kick-premium-error-undefined");
             }
           };
@@ -172,8 +193,13 @@ public class AuthenticListeners<Plugin extends AuthenticNexAuth<P, S>, P, S> {
           return new PreLoginResult(PreLoginState.DENIED, e.getUserFuckUp(), null);
         }
 
+        if (userByName.autoLoginEnabled() && !premiumID.equals(userByName.getPremiumUUID())) {
+          // The premium owner of this account renamed it, and someone else took the free name.
+          // Mojang would vouch for the new owner, who must not get into the old one's account.
+          return denyNameMismatch(username);
+        }
+
         // The following condition may be true if we've generated a new user
-        //noinspection ConstantConditions //kyngs: There's no way IntelliJ is right
         if (userByName.autoLoginEnabled())
           return new PreLoginResult(PreLoginState.FORCE_ONLINE, null, userByName);
       } else {
@@ -216,14 +242,13 @@ public class AuthenticListeners<Plugin extends AuthenticNexAuth<P, S>, P, S> {
   private PreLoginResult handleProfileConflict(User conflicting, User conflicted) {
     return switch (ProfileConflictResolutionStrategy.valueOf(
         plugin.getConfiguration().get(ConfigurationKeys.PROFILE_CONFLICT_RESOLUTION_STRATEGY))) {
-      case BLOCK ->
-          new PreLoginResult(
-              PreLoginState.DENIED,
-              plugin
-                  .getMessages()
-                  .getMessage("kick-name-mismatch", "%nickname%", conflicting.getLastNickname()),
-              null);
-      case USE_OFFLINE -> new PreLoginResult(PreLoginState.FORCE_OFFLINE, null, null);
+      case BLOCK -> denyNameMismatch(conflicting.getLastNickname());
+      case USE_OFFLINE ->
+          // An account with autologin has to be verified with Mojang, which cannot succeed here:
+          // the name belongs to someone else now.
+          conflicted.autoLoginEnabled()
+              ? denyNameMismatch(conflicting.getLastNickname())
+              : new PreLoginResult(PreLoginState.FORCE_OFFLINE, null, null);
       case OVERWRITE -> {
         plugin.getDatabaseProvider().deleteUser(conflicted);
         conflicting.setLastNickname(conflicted.getLastNickname());
@@ -231,6 +256,13 @@ public class AuthenticListeners<Plugin extends AuthenticNexAuth<P, S>, P, S> {
         yield new PreLoginResult(PreLoginState.FORCE_ONLINE, null, conflicting);
       }
     };
+  }
+
+  private PreLoginResult denyNameMismatch(String nickname) {
+    return new PreLoginResult(
+        PreLoginState.DENIED,
+        plugin.getMessages().getMessage("kick-name-mismatch", "%nickname%", nickname),
+        null);
   }
 
   /**
@@ -345,51 +377,31 @@ public class AuthenticListeners<Plugin extends AuthenticNexAuth<P, S>, P, S> {
     return user;
   }
 
+  /**
+   * Picks where a joining player goes first.
+   *
+   * @return whether the player skips the limbo, and the server, which is null if none is available
+   * @throws IllegalStateException if the player's account cannot be loaded
+   */
   protected BiHolder<Boolean, S> chooseServer(P player, @Nullable String ip, @Nullable User user) {
-    var id = platformHandle.getUUIDForPlayer(player);
-    var fromFloodgate = plugin.fromFloodgate(id);
-
-    var sessionTime =
-        Duration.ofSeconds(plugin.getConfiguration().get(ConfigurationKeys.SESSION_TIMEOUT));
-
-    if (fromFloodgate) {
-      user = null;
-    } else if (user == null) {
-      user = plugin.getUserForPlayer(player);
-    }
-
-    if (ip == null) {
-      ip = platformHandle.getIP(player);
-    }
-
-    if (fromFloodgate) {
+    if (plugin.fromFloodgate(platformHandle.getUUIDForPlayer(player))) {
       return new BiHolder<>(
           true, plugin.getServerHandler().chooseLobbyServer(null, player, true, false));
     }
 
     if (user == null) {
-      plugin
-          .getLogger()
-          .error(
-              "Failed to load authentication data for player "
-                  + platformHandle.getUsernameForPlayer(player)
-                  + " during server selection; falling back to lobby routing.");
-      return new BiHolder<>(
-          true, plugin.getServerHandler().chooseLobbyServer(null, player, true, false));
+      user = plugin.getUserForPlayer(player);
+    }
+    if (user == null) {
+      throw new IllegalStateException(
+          "There is no account for " + platformHandle.getUsernameForPlayer(player));
     }
 
     if (user.autoLoginEnabled()
-        || (sessionTime != null
-            && user.getLastAuthentication() != null
-            && ip.equals(user.getIp())
-            && user.getLastAuthentication()
-                .toLocalDateTime()
-                .plus(sessionTime)
-                .isAfter(LocalDateTime.now()))) {
+        || hasSession(user, ip == null ? platformHandle.getIP(player) : ip)) {
       return new BiHolder<>(
           true, plugin.getServerHandler().chooseLobbyServer(user, player, true, false));
-    } else {
-      return new BiHolder<>(false, plugin.getServerHandler().chooseLimboServer(user, player));
     }
+    return new BiHolder<>(false, plugin.getServerHandler().chooseLimboServer(user, player));
   }
 }

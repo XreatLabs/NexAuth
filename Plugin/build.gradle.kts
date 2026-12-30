@@ -103,6 +103,7 @@ sourceSets {
 val relocations = listOf(
     "co.aikar.acf" to "xyz.xreatlabs.nexauth.lib.acf",
     "com.github.benmanes.caffeine" to "xyz.xreatlabs.nexauth.lib.caffeine",
+    "com.electronwill.nightconfig" to "xyz.xreatlabs.nexauth.lib.nightconfig",
     "com.typesafe.config" to "xyz.xreatlabs.nexauth.lib.hocon",
     "com.zaxxer.hikari" to "xyz.xreatlabs.nexauth.lib.hikari",
     "org.mariadb" to "xyz.xreatlabs.nexauth.lib.mariadb",
@@ -282,6 +283,8 @@ dependencies {
 
     //Utils
     libby("com.github.ben-manes.caffeine:caffeine:3.3.1")
+    libby("com.electronwill.night-config:toml:3.9.0")
+    libby("com.electronwill.night-config:core:3.9.0")
     libby("org.spongepowered:configurate-hocon:4.2.0")
     libby("org.spongepowered:configurate-yaml:4.2.0")
     libby("at.favre.lib:bcrypt:0.10.2")
@@ -346,6 +349,19 @@ dependencies {
     testImplementation("net.kyori:adventure-text-serializer-plain")
     testImplementation("org.bouncycastle:bcprov-jdk18on:1.82")
     testImplementation("org.bstats:bstats-base:3.2.1")
+    // Lets tests run the plugin's own configuration, messages and SQLite database.
+    testImplementation("net.kyori:adventure-text-minimessage")
+    testImplementation("com.electronwill.night-config:toml:3.9.0")
+    testImplementation("com.electronwill.night-config:core:3.9.0")
+    testImplementation("org.spongepowered:configurate-hocon:4.2.0")
+    testImplementation("com.github.kyngs:LegacyMessage:0.2.0")
+    testImplementation("com.zaxxer:HikariCP:7.1.0")
+    testImplementation("at.favre.lib:bcrypt:0.10.2")
+    testImplementation("dev.samstevens.totp:totp:1.7.1")
+    testImplementation("org.apache.logging.log4j:log4j-core:2.26.1")
+    testRuntimeOnly("org.xerial:sqlite-jdbc:3.55.0.0")
+    testImplementation("org.mariadb.jdbc:mariadb-java-client:3.5.11")
+    testRuntimeOnly("org.postgresql:postgresql:42.7.15")
     testImplementation("io.netty:netty-all:4.2.22.Final")
 
     testImplementation("com.github.retrooper:packetevents-api:$packetEventsVersion")

@@ -15,10 +15,10 @@ import com.github.retrooper.packetevents.event.PacketSendEvent;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
 import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
 import com.github.retrooper.packetevents.protocol.packettype.PacketType;
+import com.github.retrooper.packetevents.protocol.packettype.PacketTypeCommon;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetSlot;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWindowItems;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Collections;
 import org.bukkit.entity.Player;
 import xyz.xreatlabs.nexauth.paper.PaperNexAuth;
 
@@ -39,27 +39,14 @@ public class InventoryPacketListener extends PacketListenerAbstract {
     this.inventoryHider = new InventoryHider(plugin);
   }
 
+  // These run for every packet of every player, so the cheap checks come first.
+
   @Override
   public void onPacketReceive(PacketReceiveEvent event) {
-    if (event.isCancelled()) return;
+    if (event.isCancelled() || !isInventoryInteraction(event.getPacketType())) return;
 
-    // Check if inventory hiding is enabled
-    if (!plugin.getConfiguration().get(HIDE_PLAYER_INVENTORY)) return;
-
-    Player player = (Player) event.getPlayer();
-    if (player == null) return;
-
-    // Check if player is authenticated
-    if (plugin.getAuthorizationProvider().isAuthorized(player)) return;
-
-    // Block inventory-related incoming packets for unauthenticated players
-    if (isInventoryInteractionPacket(event.getPacketType())) {
+    if (hidesInventoryOf(event.getPlayer())) {
       event.setCancelled(true);
-      plugin
-          .getLogger()
-          .debug(
-              "Blocked inventory interaction packet for unauthenticated player: "
-                  + player.getName());
     }
   }
 
@@ -67,73 +54,35 @@ public class InventoryPacketListener extends PacketListenerAbstract {
   public void onPacketSend(PacketSendEvent event) {
     if (event.isCancelled()) return;
 
-    // Check if inventory hiding is enabled
-    if (!plugin.getConfiguration().get(HIDE_PLAYER_INVENTORY)) return;
-
-    Player player = (Player) event.getPlayer();
-    if (player == null) return;
-
-    // Check if player is authenticated
-    if (plugin.getAuthorizationProvider().isAuthorized(player)) return;
-
-    // Handle outgoing inventory packets for unauthenticated players
-    if (event.getPacketType() == PacketType.Play.Server.WINDOW_ITEMS) {
-      handleWindowItemsPacket(event);
-    } else if (event.getPacketType() == PacketType.Play.Server.SET_SLOT) {
-      handleSetSlotPacket(event);
-    }
-  }
-
-  /** Handle WINDOW_ITEMS packet - replace all items with empty items */
-  private void handleWindowItemsPacket(PacketSendEvent event) {
-    try {
-      WrapperPlayServerWindowItems windowItems = new WrapperPlayServerWindowItems(event);
-
-      // Get the original items list
-      List<ItemStack> originalItems = windowItems.getItems();
-
-      // Create empty items list with same size
-      List<ItemStack> emptyItems = new ArrayList<>();
-      for (int i = 0; i < originalItems.size(); i++) {
-        emptyItems.add(emptyItem);
+    var type = event.getPacketType();
+    if (type == PacketType.Play.Server.WINDOW_ITEMS) {
+      if (hidesInventoryOf(event.getPlayer())) {
+        var window = new WrapperPlayServerWindowItems(event);
+        window.setItems(Collections.nCopies(window.getItems().size(), emptyItem));
+        if (window.getCarriedItem().isPresent()) window.setCarriedItem(emptyItem);
+        event.markForReEncode(true);
       }
-
-      // Replace with empty items
-      windowItems.setItems(emptyItems);
-
-      plugin
-          .getLogger()
-          .debug(
-              "Hid window items for unauthenticated player: "
-                  + ((Player) event.getPlayer()).getName());
-
-    } catch (Exception e) {
-      plugin.getLogger().warn("Failed to hide window items: " + e.getMessage());
-    }
-  }
-
-  /** Handle SET_SLOT packet - replace item with empty item */
-  private void handleSetSlotPacket(PacketSendEvent event) {
-    try {
-      WrapperPlayServerSetSlot setSlot = new WrapperPlayServerSetSlot(event);
-
-      // Only hide player inventory slots (window ID 0)
-      if (setSlot.getWindowId() == 0) {
-        setSlot.setItem(emptyItem);
-        plugin
-            .getLogger()
-            .debug(
-                "Hid inventory slot for unauthenticated player: "
-                    + ((Player) event.getPlayer()).getName());
+    } else if (type == PacketType.Play.Server.SET_SLOT) {
+      if (hidesInventoryOf(event.getPlayer())) {
+        new WrapperPlayServerSetSlot(event).setItem(emptyItem);
+        event.markForReEncode(true);
       }
-
-    } catch (Exception e) {
-      plugin.getLogger().warn("Failed to hide inventory slot: " + e.getMessage());
+    } else if (type == PacketType.Play.Server.SET_PLAYER_INVENTORY
+        || type == PacketType.Play.Server.SET_CURSOR_ITEM) {
+      // Everything is sent again once the player has logged in.
+      if (hidesInventoryOf(event.getPlayer())) {
+        event.setCancelled(true);
+      }
     }
   }
 
-  /** Check if the packet is related to inventory interaction */
-  private boolean isInventoryInteractionPacket(Object packetType) {
+  private boolean hidesInventoryOf(Object player) {
+    return player instanceof Player bukkitPlayer
+        && !plugin.getAuthorizationProvider().isAuthorized(bukkitPlayer)
+        && plugin.getConfiguration().get(HIDE_PLAYER_INVENTORY);
+  }
+
+  private static boolean isInventoryInteraction(PacketTypeCommon packetType) {
     return packetType == PacketType.Play.Client.CLICK_WINDOW
         || packetType == PacketType.Play.Client.CLOSE_WINDOW
         || packetType == PacketType.Play.Client.CREATIVE_INVENTORY_ACTION
@@ -161,9 +110,6 @@ public class InventoryPacketListener extends PacketListenerAbstract {
               try {
                 // Send empty inventory to client
                 inventoryHider.sendEmptyInventory(player);
-
-                // Also clear individual slots to be thorough
-                inventoryHider.clearAllInventorySlots(player);
 
               } catch (Exception e) {
                 plugin
@@ -194,6 +140,8 @@ public class InventoryPacketListener extends PacketListenerAbstract {
               try {
                 // Force client to refresh inventory with real items
                 player.updateInventory();
+                // Slot changes were ignored meanwhile; go back to the one the server knows.
+                player.getInventory().setHeldItemSlot(player.getInventory().getHeldItemSlot());
 
               } catch (Exception e) {
                 plugin

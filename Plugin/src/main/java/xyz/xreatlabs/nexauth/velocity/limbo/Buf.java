@@ -78,15 +78,24 @@ final class Buf {
     }
   }
 
+  /** How many bytes {@link #writeVarInt} needs for the value. */
+  static int varIntBytes(int value) {
+    // Seven bits per byte, and zero still takes one.
+    return (Integer.SIZE - Integer.numberOfLeadingZeros(value | 1) + 6) / 7;
+  }
+
   static String readString(ByteBuf buf, int maxLen) {
     int len = readVarInt(buf);
-    if (len > maxLen * 3) {
+    if (len < 0 || len > maxLen * 3) {
       throw new DecoderException(
           "Cannot receive string longer than " + maxLen * 3 + " (got " + len + " bytes)");
     }
+    if (len > buf.readableBytes()) {
+      throw new DecoderException(
+          "String of " + len + " bytes exceeds the packet (" + buf.readableBytes() + " left)");
+    }
 
-    String s = buf.toString(buf.readerIndex(), len, StandardCharsets.UTF_8);
-    buf.readerIndex(buf.readerIndex() + len);
+    String s = buf.readString(len, StandardCharsets.UTF_8);
 
     if (s.length() > maxLen) {
       throw new DecoderException(

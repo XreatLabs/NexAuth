@@ -97,14 +97,20 @@ public class AuthenticAuthorizationProvider<P, S> extends AuthenticHandler<P, S>
 
   @Override
   public void authorize(User user, P player, AuthenticatedEvent.AuthenticationReason reason) {
-    if (isAuthorized(player)) {
+    // Removing first makes sure that only one of several commands sent at once gets through.
+    var registered = unAuthorized.remove(player);
+    if (registered == null) {
       throw new IllegalStateException("Player is already authorized");
     }
-    stopTracking(player);
 
-    user.setLastAuthentication(Timestamp.valueOf(LocalDateTime.now()));
-    user.setIp(platformHandle.getIP(player));
-    plugin.getDatabaseProvider().updateUser(user);
+    try {
+      user.setLastAuthentication(Timestamp.valueOf(LocalDateTime.now()));
+      user.setIp(platformHandle.getIP(player));
+      plugin.getDatabaseProvider().updateUser(user);
+    } catch (RuntimeException e) {
+      unAuthorized.put(player, registered);
+      throw e;
+    }
 
     var audience = platformHandle.getAudienceForPlayer(player);
 
@@ -149,6 +155,14 @@ public class AuthenticAuthorizationProvider<P, S> extends AuthenticHandler<P, S>
     plugin.getDatabaseProvider().updateUser(user);
     totpAttemptCache.invalidate(uuid);
     return true;
+  }
+
+  /**
+   * Treats the player as not logged in, without prompting them yet. Used while their account is
+   * being loaded, and to keep them locked out if that fails.
+   */
+  public void hold(P player) {
+    unAuthorized.putIfAbsent(player, true);
   }
 
   public void startTracking(User user, P player) {

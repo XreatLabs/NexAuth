@@ -17,16 +17,16 @@ import net.kyori.adventure.text.Component;
 import xyz.xreatlabs.nexauth.api.authorization.AuthorizationProvider;
 import xyz.xreatlabs.nexauth.api.configuration.Messages;
 import xyz.xreatlabs.nexauth.common.config.ConfigurationKeys;
-import xyz.xreatlabs.nexauth.common.config.HoconPluginConfiguration;
+import xyz.xreatlabs.nexauth.common.config.PluginConfiguration;
 
 public class Blockers {
 
   private final AuthorizationProvider<Player> authorizationProvider;
-  private final HoconPluginConfiguration configuration;
+  private final PluginConfiguration configuration;
 
   public Blockers(
       AuthorizationProvider<Player> authorizationProvider,
-      HoconPluginConfiguration configuration,
+      PluginConfiguration configuration,
       Messages messages) {
     this.authorizationProvider = authorizationProvider;
     this.configuration = configuration;

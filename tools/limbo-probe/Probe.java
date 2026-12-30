@@ -8,6 +8,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.zip.Inflater;
 import net.minecraft.SharedConstants;
+import net.minecraft.client.multiplayer.KnownPacksManager;
 import net.minecraft.client.multiplayer.RegistryDataCollector;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -17,16 +18,22 @@ import net.minecraft.network.protocol.configuration.*;
 import net.minecraft.network.protocol.game.GameProtocols;
 import net.minecraft.network.protocol.login.*;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.server.packs.repository.KnownPack;
 
 /**
  * Joins a server offline and decodes every packet with the vanilla client's own codecs and registry
  * loader, so anything a real client of that version would reject fails here. Without a command it
  * passes on the first keepalive; with one it sends it and expects to be moved to a second server.
  *
+ * <p>Like a real client it confirms the vanilla data pack when a server offers it, and then fills in
+ * registries sent without contents from its own files. {@code -Dprobe.packs=none} denies having it,
+ * so that the server has to send everything.
+ *
  * <p>args: port packets.json name [command]
  */
 public class Probe {
   static final PrintStream console = System.out;
+  static final boolean NO_PACKS = "none".equals(System.getProperty("probe.packs"));
   static InputStream in;
   static OutputStream out;
   static int threshold = -1;
@@ -171,12 +178,20 @@ public class Probe {
   static RegistryAccess.Frozen configure() throws Exception {
     var config = ConfigurationProtocols.CLIENTBOUND.codec();
     var collector = new RegistryDataCollector();
+    var packs = new KnownPacksManager();
     while (true) {
       Object p = decode(config);
       record("configuration", p);
-      if (p instanceof ClientboundSelectKnownPacks) {
+      if (p instanceof ClientboundSelectKnownPacks offer) {
+        var known = NO_PACKS ? List.<KnownPack>of() : packs.trySelectingPacks(offer.knownPacks());
+        console.println("known packs: " + known.size() + " of " + offer.knownPacks().size());
         var body = new Body();
-        body.varInt(0);
+        body.varInt(known.size());
+        for (var pack : known) {
+          body.string(pack.namespace());
+          body.string(pack.id());
+          body.string(pack.version());
+        }
         send(id("configuration", "select_known_packs"), body);
       } else if (p instanceof ClientboundRegistryDataPacket r) {
         collector.appendContents(r.registry(), r.entries());
@@ -191,7 +206,7 @@ public class Probe {
       } else if (p instanceof ClientboundFinishConfigurationPacket) {
         var registries =
             collector.collectGameRegistries(
-                location -> Optional.empty(),
+                NO_PACKS ? location -> Optional.empty() : packs.createResourceManager(),
                 RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY),
                 false);
         console.println(

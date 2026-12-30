@@ -16,6 +16,7 @@ import com.google.inject.Inject;
 import com.velocitypowered.api.network.ProtocolVersion;
 import com.velocitypowered.api.plugin.PluginDescription;
 import com.velocitypowered.api.plugin.annotation.DataDirectory;
+import com.velocitypowered.api.proxy.ConnectionRequestBuilder;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
@@ -25,7 +26,7 @@ import java.nio.file.Path;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import net.kyori.adventure.audience.Audience;
-import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bstats.charts.CustomChart;
 import org.bstats.velocity.Metrics;
 import org.jetbrains.annotations.Nullable;
@@ -51,7 +52,7 @@ public class VelocityNexAuth extends AuthenticNexAuth<Player, RegisteredServer> 
   @Inject private Metrics.Factory factory;
   @Inject private PluginDescription description;
   @Nullable private VelocityRedisBungeeIntegration redisBungee;
-  @Nullable private LimboIntegration<RegisteredServer> limboIntegration;
+  @Nullable private LimboIntegrationVelocity limboIntegration;
 
   public VelocityNexAuth(VelocityBootstrap bootstrap) {
     this.bootstrap = bootstrap;
@@ -59,6 +60,10 @@ public class VelocityNexAuth extends AuthenticNexAuth<Player, RegisteredServer> 
 
   @Override
   protected void disable() {
+    if (limboIntegration != null) {
+      limboIntegration.close();
+      limboIntegration = null;
+    }
     super.disable();
   }
 
@@ -98,20 +103,44 @@ public class VelocityNexAuth extends AuthenticNexAuth<Player, RegisteredServer> 
         player.disconnect(getMessages().getMessage("kick-no-lobby"));
         return;
       }
+      var origin = player.getCurrentServer();
       player
           .createConnectionRequest(lobby)
           .connect()
           .whenComplete(
               (result, throwable) -> {
-                if (player.getCurrentServer().isEmpty()) return;
-                if (player
-                    .getCurrentServer()
-                    .get()
-                    .getServerInfo()
-                    .getName()
-                    .equals(result.getAttemptedConnection().getServerInfo().getName())) return;
-                if (throwable != null || !result.isSuccessful())
-                  player.disconnect(Component.text("Unable to connect"));
+                if (throwable == null
+                    && (result.isSuccessful()
+                        || result.getStatus() == ConnectionRequestBuilder.Status.ALREADY_CONNECTED))
+                  return;
+                var name = lobby.getServerInfo().getName();
+                var reason = throwable == null ? result.getReasonComponent().orElse(null) : null;
+                if (throwable != null) {
+                  getLogger()
+                      .error(
+                          "Could not connect %s to %s".formatted(player.getUsername(), name),
+                          throwable);
+                } else {
+                  getLogger()
+                      .warn(
+                          "Could not connect %s to %s: %s"
+                              .formatted(
+                                  player.getUsername(),
+                                  name,
+                                  reason == null
+                                      ? result.getStatus()
+                                      : PlainTextComponentSerializer.plainText()
+                                          .serialize(reason)));
+                }
+                // Only if they are stuck: another plugin may have moved them meanwhile.
+                if (origin.isPresent()
+                    && player
+                        .getCurrentServer()
+                        .filter(current -> current.getServer().equals(origin.get().getServer()))
+                        .isPresent()) {
+                  player.disconnect(
+                      reason != null ? reason : getMessages().getMessage("kick-no-lobby"));
+                }
               });
     } catch (EventCancelledException ignored) {
     }
@@ -243,7 +272,10 @@ public class VelocityNexAuth extends AuthenticNexAuth<Player, RegisteredServer> 
     if (limboIntegration == null) {
       limboIntegration =
           new LimboIntegrationVelocity(
-              server, getConfiguration().get(ConfigurationKeys.LIMBO_PORT_RANGE));
+              server,
+              getLogger(),
+              getConfiguration().get(ConfigurationKeys.LIMBO_PORT_RANGE),
+              getConfiguration().get(ConfigurationKeys.LIMBO_MAX_PLAYERS));
     }
     return limboIntegration;
   }

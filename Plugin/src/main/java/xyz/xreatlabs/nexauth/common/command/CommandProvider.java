@@ -91,13 +91,12 @@ public class CommandProvider<P, S> extends AuthenticHandler<P, S> {
     manager.setDefaultExceptionHandler(
         (command, registeredCommand, sender, args, t) -> {
           if (!(t instanceof xyz.xreatlabs.nexauth.common.command.InvalidCommandArgument ourEx)) {
-            var logger = plugin.getLogger();
-
-            logger.error(
-                "An unexpected exception occurred while performing command, please attach the"
-                    + " stacktrace below and report this issue.");
-
-            t.printStackTrace();
+            plugin
+                .getLogger()
+                .error(
+                    "An unexpected exception occurred while performing command, please attach the"
+                        + " stacktrace below and report this issue.",
+                    t);
 
             return false;
           }
@@ -118,7 +117,7 @@ public class CommandProvider<P, S> extends AuthenticHandler<P, S> {
     manager.registerCommand(new ChangePasswordCommand<>(plugin));
     manager.registerCommand(new NexAuthCommand<>(plugin));
 
-    if (plugin.getTOTPProvider() != null) {
+    if (plugin.getTOTPProvider() != null && plugin.getImageProjector() != null) {
       manager.registerCommand(new TwoFactorAuthCommand<>(plugin));
       manager.registerCommand(new TwoFactorConfirmCommand<>(plugin));
     }

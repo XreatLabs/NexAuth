@@ -21,13 +21,20 @@ public class PaperUtil {
           .runTask(
               plugin.getBootstrap(),
               () -> {
-                runnable.run();
-                future.complete(null);
+                try {
+                  runnable.run();
+                  future.complete(null);
+                } catch (Throwable e) {
+                  future.completeExceptionally(e);
+                }
               });
       try {
         future.get();
-      } catch (InterruptedException | ExecutionException e) {
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
         throw new RuntimeException(e);
+      } catch (ExecutionException e) {
+        throw new RuntimeException(e.getCause());
       }
     }
   }

@@ -9,11 +9,9 @@ package xyz.xreatlabs.nexauth.common.util;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.UUID;
@@ -25,16 +23,6 @@ import xyz.xreatlabs.nexauth.common.command.InvalidCommandArgument;
 import xyz.xreatlabs.nexauth.common.config.key.ConfigurationKey;
 
 class GeneralUtilTest {
-
-  @Test
-  void readsInputAndFindsFurthestCause() throws Exception {
-    var input = new ByteArrayInputStream("hello".getBytes(StandardCharsets.UTF_8));
-    var root = new IllegalStateException("root");
-    var wrapped = new RuntimeException(new RuntimeException(root));
-
-    assertEquals("hello", GeneralUtil.readInput(input));
-    assertSame(root, GeneralUtil.getFurthestCause(wrapped));
-  }
 
   @Test
   void convertsUuidFormatsAndOfflineNames() {
@@ -94,7 +82,7 @@ class GeneralUtilTest {
   }
 
   public static final ConfigurationKey<String> TEST_KEY =
-      new ConfigurationKey<>("test.key", "value", "comment", (helper, path) -> "computed");
+      new ConfigurationKey<>("test.key", "value", "comment");
 
   public static final class KeyHolder {
     public static final ConfigurationKey<String> KEY = TEST_KEY;

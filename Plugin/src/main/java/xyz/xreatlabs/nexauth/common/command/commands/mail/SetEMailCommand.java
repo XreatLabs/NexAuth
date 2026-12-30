@@ -15,8 +15,6 @@ import xyz.xreatlabs.nexauth.api.event.events.WrongPasswordEvent.AuthenticationS
 import xyz.xreatlabs.nexauth.common.AuthenticNexAuth;
 import xyz.xreatlabs.nexauth.common.authorization.AuthenticAuthorizationProvider;
 import xyz.xreatlabs.nexauth.common.command.InvalidCommandArgument;
-import xyz.xreatlabs.nexauth.common.config.ConfigurationKeys;
-import xyz.xreatlabs.nexauth.common.event.events.AuthenticWrongPasswordEvent;
 import xyz.xreatlabs.nexauth.common.util.GeneralUtil;
 import xyz.xreatlabs.nexauth.common.util.RateLimiter;
 
@@ -36,21 +34,11 @@ public class SetEMailCommand<P> extends EMailCommand<P> {
       Audience sender, P player, UUID uuid, String mail, @Single String password) {
     return runAsync(
         () -> {
+          checkAuthorized(player);
           plugin.getLoginTryListener().ensureCanAttempt(player);
           var user = getUser(player);
 
-          var hashed = user.getHashedPassword();
-          var crypto = getCrypto(hashed);
-
-          if (!crypto.matches(password, hashed)) {
-            plugin
-                .getEventProvider()
-                .unsafeFire(
-                    plugin.getEventTypes().wrongPassword,
-                    new AuthenticWrongPasswordEvent<>(
-                        user, player, plugin, AuthenticationSource.SET_EMAIL));
-            throw new InvalidCommandArgument(getMessage("error-password-wrong"));
-          }
+          checkPassword(user, player, password, AuthenticationSource.SET_EMAIL);
 
           if (limiter.tryAndLimit(uuid)) {
             throw new InvalidCommandArgument(getMessage("error-mail-throttle"));
@@ -66,10 +54,7 @@ public class SetEMailCommand<P> extends EMailCommand<P> {
                 .getEmailConfirmCache()
                 .put(uuid, new AuthenticAuthorizationProvider.EmailVerifyData(mail, token, uuid));
           } catch (Exception e) {
-            if (plugin.getConfiguration().get(ConfigurationKeys.DEBUG)) {
-              getLogger().debug("Cannot send verification mail to " + mail + " for " + player);
-              e.printStackTrace();
-            }
+            getLogger().error("Could not send a mail for " + user.getLastNickname(), e);
             throw new InvalidCommandArgument(getMessage("error-mail-not-sent"));
           }
 

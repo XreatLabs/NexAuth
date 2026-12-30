@@ -10,106 +10,144 @@ import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
 import com.velocitypowered.api.proxy.server.ServerInfo;
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.ServerSocket;
-import java.util.Optional;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import xyz.xreatlabs.nexauth.api.Logger;
 import xyz.xreatlabs.nexauth.api.integration.LimboIntegration;
 import xyz.xreatlabs.nexauth.velocity.limbo.Forwarding;
 import xyz.xreatlabs.nexauth.velocity.limbo.LimboServer;
 import xyz.xreatlabs.nexauth.velocity.limbo.LimboSettings;
+import xyz.xreatlabs.nexauth.velocity.limbo.LimboTransport;
 
-public class LimboIntegrationVelocity implements LimboIntegration<RegisteredServer> {
+/** Starts embedded limbo servers on this machine and registers them with the proxy. */
+public class LimboIntegrationVelocity implements LimboIntegration<RegisteredServer>, AutoCloseable {
 
   private static final String MOTD = "NexAuth Limbo";
-  private static final int MAX_PLAYERS = 100;
-  private static final int KEEP_ALIVE_INTERVAL_SECONDS = 5;
+  private static final int KEEP_ALIVE_INTERVAL_SECONDS = 10;
   private static final int READ_TIMEOUT_SECONDS = 30;
 
   private final ProxyServer proxyServer;
-  private final int portMin;
-  private final int portMax;
+  private final Logger logger;
+  private final PortRange ports;
+  private final int maxPlayers;
+  private final List<LimboServer> servers = new ArrayList<>();
+  private LimboTransport transport;
 
-  public LimboIntegrationVelocity(ProxyServer proxyServer, String portRange) {
+  public LimboIntegrationVelocity(
+      ProxyServer proxyServer, Logger logger, String portRange, int maxPlayers) {
     this.proxyServer = proxyServer;
-    String[] split = portRange.split("-");
-    this.portMin = Integer.parseInt(split[0]);
-    this.portMax = Integer.parseInt(split[1]);
+    this.logger = logger;
+    this.ports = PortRange.parse(portRange);
+    this.maxPlayers = maxPlayers;
   }
 
   @Override
-  public RegisteredServer createLimbo(String serverName) {
-    InetSocketAddress address =
-        findLocalAvailableAddress()
-            .orElseThrow(
-                () -> new IllegalStateException("Cannot find available port for limbo server!"));
+  public synchronized RegisteredServer createLimbo(String serverName) {
+    if (transport == null) {
+      transport = new LimboTransport();
+      CompletableFuture.runAsync(LimboServer::warmUp)
+          .exceptionally(
+              e -> {
+                logger.warn("Could not prepare the limbo ahead of the first player", e);
+                return null;
+              });
+    }
 
-    LimboServer server =
+    var server =
         new LimboServer(
             new LimboSettings(
-                MAX_PLAYERS,
+                maxPlayers,
                 MOTD,
                 KEEP_ALIVE_INTERVAL_SECONDS,
                 READ_TIMEOUT_SECONDS,
-                resolveForwardingMode(),
-                forwardingSecret()));
-    try {
-      server.start(address);
-    } catch (Exception e) {
-      throw new IllegalStateException("Cannot start limbo server on " + address, e);
-    }
-
+                forwardingMode(),
+                forwardingSecret()),
+            transport);
+    var address = start(server);
+    servers.add(server);
+    logger.info("Started limbo %s on %s".formatted(serverName, address));
     return proxyServer.registerServer(new ServerInfo(serverName, address));
   }
 
-  private Forwarding.Mode resolveForwardingMode() {
-    // Use reflection to safely access internal configuration
-    try {
-      Object velocityConfiguration = proxyServer.getConfiguration();
-      Class<?> configClass = velocityConfiguration.getClass();
-
-      Object forwardingMode =
-          configClass.getMethod("getPlayerInfoForwardingMode").invoke(velocityConfiguration);
-      String forwardingModeName = forwardingMode.toString();
-
-      switch (forwardingModeName) {
-        case "MODERN":
-          return Forwarding.Mode.MODERN;
-        case "LEGACY":
-          return Forwarding.Mode.LEGACY;
-        case "BUNGEEGUARD":
-          return Forwarding.Mode.BUNGEEGUARD;
-        case "NONE":
-        default:
-          // Fallback to NONE if unknown mode
-          return Forwarding.Mode.NONE;
+  /**
+   * Binds the first free port of the range. Only this proxy may reach the limbo, so it listens on
+   * the loopback interface: players connecting to it directly would bypass the proxy.
+   */
+  private InetSocketAddress start(LimboServer server) {
+    IOException last = null;
+    for (int port = ports.first(); port <= ports.last(); port++) {
+      try {
+        return server.start(new InetSocketAddress(InetAddress.getLoopbackAddress(), port));
+      } catch (IOException e) {
+        last = e;
       }
-    } catch (Exception e) {
-      // If reflection fails, fallback to NONE forwarding
-      // This ensures compatibility with future Velocity versions
+    }
+    throw new IllegalStateException(
+        "Cannot find a free port for the limbo server in " + ports, last);
+  }
+
+  private Forwarding.Mode forwardingMode() {
+    // The API does not expose forwarding, so ask the proxy's configuration class.
+    try {
+      return Forwarding.Mode.valueOf(configurationValue("getPlayerInfoForwardingMode").toString());
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      logger.warn("Cannot read the proxy's forwarding mode, the limbo will not check it", e);
       return Forwarding.Mode.NONE;
     }
   }
 
   private byte[] forwardingSecret() {
     try {
-      Object velocityConfiguration = proxyServer.getConfiguration();
-      return (byte[])
-          velocityConfiguration
-              .getClass()
-              .getMethod("getForwardingSecret")
-              .invoke(velocityConfiguration);
-    } catch (Exception e) {
+      return (byte[]) configurationValue("getForwardingSecret");
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      logger.warn("Cannot read the proxy's forwarding secret", e);
       return new byte[0];
     }
   }
 
-  private Optional<InetSocketAddress> findLocalAvailableAddress() {
-    for (int port = portMin; port <= portMax; port++) {
-      try (ServerSocket ignored = new ServerSocket(port)) {
-        return Optional.of(new InetSocketAddress(port));
-      } catch (IOException ignored) {
+  private Object configurationValue(String getter) throws ReflectiveOperationException {
+    Object configuration = proxyServer.getConfiguration();
+    return configuration.getClass().getMethod(getter).invoke(configuration);
+  }
+
+  /** Disconnects everyone in the limbos and frees their ports and threads. */
+  @Override
+  public synchronized void close() {
+    servers.forEach(LimboServer::close);
+    servers.clear();
+    if (transport != null) {
+      transport.close();
+      transport = null;
+    }
+  }
+
+  /** Ports the limbo may use, both ends included. */
+  record PortRange(int first, int last) {
+
+    PortRange {
+      if (first < 1 || last > 65535 || first > last) {
+        throw new IllegalArgumentException("Invalid limbo-port-range %d-%d".formatted(first, last));
       }
     }
-    return Optional.empty();
+
+    /** Parses {@code 30000-40000}, or a single port. */
+    static PortRange parse(String range) {
+      String[] split = range.split("-", 2);
+      try {
+        int first = Integer.parseInt(split[0].trim());
+        return new PortRange(first, split.length == 1 ? first : Integer.parseInt(split[1].trim()));
+      } catch (NumberFormatException e) {
+        throw new IllegalArgumentException(
+            "Invalid limbo-port-range '%s', expected for example 30000-40000".formatted(range), e);
+      }
+    }
+
+    @Override
+    public String toString() {
+      return first + "-" + last;
+    }
   }
 }

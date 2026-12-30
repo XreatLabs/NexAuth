@@ -14,7 +14,6 @@ import xyz.xreatlabs.nexauth.common.AuthenticNexAuth;
 import xyz.xreatlabs.nexauth.common.command.Command;
 import xyz.xreatlabs.nexauth.common.command.InvalidCommandArgument;
 import xyz.xreatlabs.nexauth.common.event.events.AuthenticPasswordChangeEvent;
-import xyz.xreatlabs.nexauth.common.event.events.AuthenticWrongPasswordEvent;
 
 @CommandAlias("changepassword|changepass|passwd|passch")
 public class ChangePasswordCommand<P> extends Command<P> {
@@ -29,6 +28,7 @@ public class ChangePasswordCommand<P> extends Command<P> {
       Audience sender, P player, String oldPass, @Single String newPass) {
     return runAsync(
         () -> {
+          checkAuthorized(player);
           plugin.getLoginTryListener().ensureCanAttempt(player);
           var user = getUser(player);
 
@@ -37,17 +37,7 @@ public class ChangePasswordCommand<P> extends Command<P> {
           }
 
           var hashed = user.getHashedPassword();
-          var crypto = getCrypto(hashed);
-
-          if (!crypto.matches(oldPass, hashed)) {
-            plugin
-                .getEventProvider()
-                .unsafeFire(
-                    plugin.getEventTypes().wrongPassword,
-                    new AuthenticWrongPasswordEvent<>(
-                        user, player, plugin, AuthenticationSource.CHANGE_PASSWORD));
-            throw new InvalidCommandArgument(getMessage("error-password-wrong"));
-          }
+          checkPassword(user, player, oldPass, AuthenticationSource.CHANGE_PASSWORD);
 
           setPassword(sender, user, newPass, "info-editing");
 

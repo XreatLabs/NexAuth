@@ -13,7 +13,6 @@ import net.kyori.adventure.audience.Audience;
 import xyz.xreatlabs.nexauth.api.event.events.WrongPasswordEvent.AuthenticationSource;
 import xyz.xreatlabs.nexauth.common.AuthenticNexAuth;
 import xyz.xreatlabs.nexauth.common.command.InvalidCommandArgument;
-import xyz.xreatlabs.nexauth.common.event.events.AuthenticWrongPasswordEvent;
 
 @CommandAlias("premium|autologin")
 public class PremiumEnableCommand<P> extends PremiumCommand<P> {
@@ -36,20 +35,7 @@ public class PremiumEnableCommand<P> extends PremiumCommand<P> {
             throw new InvalidCommandArgument(getMessage("error-not-registered"));
           checkCracked(user);
 
-          var hashed = user.getHashedPassword();
-          var crypto = getCrypto(hashed);
-          if (crypto == null)
-            throw new InvalidCommandArgument(getMessage("error-password-corrupted"));
-
-          if (!crypto.matches(password, hashed)) {
-            plugin
-                .getEventProvider()
-                .unsafeFire(
-                    plugin.getEventTypes().wrongPassword,
-                    new AuthenticWrongPasswordEvent<>(
-                        user, player, plugin, AuthenticationSource.PREMIUM_ENABLE));
-            throw new InvalidCommandArgument(getMessage("error-password-wrong"));
-          }
+          checkPassword(user, player, password, AuthenticationSource.PREMIUM_ENABLE);
 
           plugin.getCommandProvider().registerConfirm(uuid);
 

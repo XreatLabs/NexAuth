@@ -61,8 +61,7 @@ public class DBASQLMigrateReadProvider extends SQLMigrateReadProvider {
                       null));
 
             } catch (Exception e) {
-              e.printStackTrace();
-              logger.error("Failed to read user from DBA db, omitting");
+              logger.error("Failed to read user from DBA db, omitting", e);
             }
           }
 

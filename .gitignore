@@ -78,6 +78,9 @@ $RECYCLE.BIN/
 Testing/
 .worktrees/
 
+### Python ###
+__pycache__/
+
 ### NexLimbo ###
 NexLimbo/
 .pi/

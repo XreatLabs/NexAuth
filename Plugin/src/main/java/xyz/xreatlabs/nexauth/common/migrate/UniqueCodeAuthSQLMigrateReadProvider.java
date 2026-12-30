@@ -90,8 +90,7 @@ public class UniqueCodeAuthSQLMigrateReadProvider extends SQLMigrateReadProvider
                       null,
                       null));
             } catch (Exception e) {
-              e.printStackTrace();
-              logger.error("Error while reading user from database");
+              logger.error("Error while reading user from database", e);
             }
           }
 

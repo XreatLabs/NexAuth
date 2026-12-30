@@ -12,10 +12,13 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.LoadingCache;
 import com.google.common.collect.HashMultimap;
 import com.google.common.collect.Multimap;
-import java.util.ArrayList;
+import com.google.common.collect.Multimaps;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import org.jetbrains.annotations.Nullable;
 import xyz.xreatlabs.nexauth.api.database.User;
 import xyz.xreatlabs.nexauth.api.event.exception.EventCancelledException;
@@ -28,7 +31,13 @@ import xyz.xreatlabs.nexauth.common.event.events.AuthenticLobbyServerChooseEvent
 
 public class AuthenticServerHandler<P, S> implements ServerHandler<P, S> {
 
-  private final LoadingCache<S, Optional<ServerPing>> pingCache;
+  /** How long a server found offline is believed to be, when there is no other to choose. */
+  private static final long OFFLINE_NANOS = TimeUnit.SECONDS.toNanos(1);
+
+  /** Null ping: the server did not answer. */
+  private record PingResult(@Nullable ServerPing ping, long time) {}
+
+  private final LoadingCache<S, PingResult> pingCache;
   private final AuthenticNexAuth<P, S> plugin;
   private final Collection<S> limboServers;
   private final Multimap<String, S> lobbyServers;
@@ -36,25 +45,11 @@ public class AuthenticServerHandler<P, S> implements ServerHandler<P, S> {
   public AuthenticServerHandler(AuthenticNexAuth<P, S> plugin) {
     this.plugin = plugin;
 
-    this.lobbyServers = HashMultimap.create();
-    this.limboServers = new ArrayList<>();
+    this.lobbyServers = Multimaps.synchronizedSetMultimap(HashMultimap.create());
+    this.limboServers = new CopyOnWriteArrayList<>();
 
     this.pingCache =
-        Caffeine.newBuilder()
-            .build(
-                server -> {
-                  if (!plugin.getConfiguration().get(ConfigurationKeys.PING_SERVERS))
-                    return Optional.of(new ServerPing(Integer.MAX_VALUE));
-
-                  plugin.getLogger().debug("Pinging server " + server);
-                  var ping = plugin.getPlatformHandle().ping(server);
-                  plugin.getLogger().debug("Pinged server " + server + ": " + ping);
-
-                  return Optional.ofNullable(
-                      plugin.getConfiguration().get(IGNORE_MAX_PLAYERS_FROM_BACKEND_PING)
-                          ? new ServerPing(Integer.MAX_VALUE)
-                          : ping);
-                });
+        Caffeine.newBuilder().build(server -> new PingResult(ping(server), System.nanoTime()));
 
     plugin.repeat(() -> pingCache.refreshAll(pingCache.asMap().keySet()), 10000, 10000);
 
@@ -97,9 +92,50 @@ public class AuthenticServerHandler<P, S> implements ServerHandler<P, S> {
       plugin.getLogger().info("Pinged servers...");
   }
 
+  private ServerPing ping(S server) {
+    if (!plugin.getConfiguration().get(ConfigurationKeys.PING_SERVERS))
+      return new ServerPing(Integer.MAX_VALUE);
+
+    plugin.getLogger().debug("Pinging server " + server);
+    var ping = plugin.getPlatformHandle().ping(server);
+    plugin.getLogger().debug("Pinged server " + server + ": " + ping);
+
+    if (ping == null || !plugin.getConfiguration().get(IGNORE_MAX_PLAYERS_FROM_BACKEND_PING))
+      return ping;
+    return new ServerPing(Integer.MAX_VALUE);
+  }
+
   @Override
   public ServerPing getLatestPing(S server) {
-    return pingCache.get(server).orElse(null);
+    return pingCache.get(server).ping();
+  }
+
+  private boolean isAvailable(S server) {
+    var ping = getLatestPing(server);
+    return ping != null
+        && ping.maxPlayers() > plugin.getPlatformHandle().getConnectedPlayers(server);
+  }
+
+  private Optional<S> leastCrowded(Collection<S> servers) {
+    return servers.stream()
+        .filter(this::isAvailable)
+        .min(Comparator.comparingInt(o -> plugin.getPlatformHandle().getConnectedPlayers(o)));
+  }
+
+  private S choose(Collection<S> servers) {
+    var chosen = leastCrowded(servers);
+    if (chosen.isPresent()) return chosen.get();
+
+    // The player is about to be kicked, so make sure those offline have not come up since.
+    boolean retry = false;
+    for (S server : servers) {
+      var result = pingCache.get(server);
+      if (result.ping() == null && System.nanoTime() - result.time() > OFFLINE_NANOS) {
+        pingCache.asMap().remove(server, result);
+        retry = true;
+      }
+    }
+    return retry ? leastCrowded(servers).orElse(null) : null;
   }
 
   @Override
@@ -114,13 +150,7 @@ public class AuthenticServerHandler<P, S> implements ServerHandler<P, S> {
 
       if (last != null) {
         var server = plugin.getPlatformHandle().getServer(last, false);
-        if (server != null) {
-          var ping = getLatestPing(server);
-          if (ping != null
-              && ping.maxPlayers() > plugin.getPlatformHandle().getConnectedPlayers(server)) {
-            return server;
-          }
-        }
+        if (server != null && isAvailable(server)) return server;
       }
     }
 
@@ -142,20 +172,13 @@ public class AuthenticServerHandler<P, S> implements ServerHandler<P, S> {
                 + ": "
                 + virtual);
 
-    var servers = virtual == null ? lobbyServers.get("root") : lobbyServers.get(virtual);
-
-    if (servers.isEmpty()) servers = lobbyServers.get("root");
-
-    return servers.stream()
-        .filter(
-            server -> {
-              var ping = getLatestPing(server);
-
-              return ping != null
-                  && ping.maxPlayers() > plugin.getPlatformHandle().getConnectedPlayers(server);
-            })
-        .min(Comparator.comparingInt(o -> plugin.getPlatformHandle().getConnectedPlayers(o)))
-        .orElse(null);
+    Collection<S> forced;
+    Collection<S> root;
+    synchronized (lobbyServers) {
+      forced = virtual == null ? List.of() : List.copyOf(lobbyServers.get(virtual));
+      root = List.copyOf(lobbyServers.get("root"));
+    }
+    return choose(forced.isEmpty() ? root : forced);
   }
 
   @Override
@@ -171,16 +194,7 @@ public class AuthenticServerHandler<P, S> implements ServerHandler<P, S> {
 
     if (event.getServer() != null) return event.getServer();
 
-    return limboServers.stream()
-        .filter(
-            server -> {
-              var ping = getLatestPing(server);
-
-              return ping != null
-                  && ping.maxPlayers() > plugin.getPlatformHandle().getConnectedPlayers(server);
-            })
-        .min(Comparator.comparingInt(o -> plugin.getPlatformHandle().getConnectedPlayers(o)))
-        .orElse(null);
+    return choose(limboServers);
   }
 
   @Override

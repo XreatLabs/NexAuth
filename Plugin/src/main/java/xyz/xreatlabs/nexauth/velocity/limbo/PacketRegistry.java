@@ -47,6 +47,9 @@ public final class PacketRegistry {
   /** First protocol (1.20.2) that has the configuration state. */
   public static final int CONFIGURATION_PROTOCOL = 764;
 
+  /** First protocol (1.20.5) that negotiates known packs before the registries are sent. */
+  public static final int KNOWN_PACKS_PROTOCOL = 766;
+
   static {
     PacketType.prepare();
   }

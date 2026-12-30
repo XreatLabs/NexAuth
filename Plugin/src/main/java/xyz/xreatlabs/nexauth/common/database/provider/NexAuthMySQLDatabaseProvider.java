@@ -8,13 +8,13 @@ package xyz.xreatlabs.nexauth.common.database.provider;
 
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.ArrayList;
 import java.util.List;
 import xyz.xreatlabs.nexauth.api.database.connector.MySQLDatabaseConnector;
 import xyz.xreatlabs.nexauth.common.AuthenticNexAuth;
-import xyz.xreatlabs.nexauth.common.database.connector.AuthenticMySQLDatabaseConnector;
 
 public class NexAuthMySQLDatabaseProvider extends NexAuthSQLDatabaseProvider {
+  private volatile boolean caseInsensitive;
+
   public NexAuthMySQLDatabaseProvider(
       MySQLDatabaseConnector connector, AuthenticNexAuth<?, ?> plugin) {
     super(connector, plugin);
@@ -22,22 +22,12 @@ public class NexAuthMySQLDatabaseProvider extends NexAuthSQLDatabaseProvider {
 
   @Override
   protected List<String> getColumnNames(Connection connection) throws SQLException {
-    var resultSet =
-        connection
-            .prepareStatement(
-                "SELECT column_name FROM INFORMATION_SCHEMA.COLUMNS WHERE"
-                    + " TABLE_NAME='librepremium_data' and TABLE_SCHEMA='"
-                    + ((AuthenticMySQLDatabaseConnector) connector)
-                        .get(AuthenticMySQLDatabaseConnector.Configuration.NAME)
-                    + "'")
-            .executeQuery();
-
-    var columns = new ArrayList<String>();
-    while (resultSet.next()) {
-      columns.add(resultSet.getString("column_name"));
+    try (var statement =
+        connection.prepareStatement(
+            "SELECT column_name AS name FROM INFORMATION_SCHEMA.COLUMNS WHERE"
+                + " TABLE_NAME='librepremium_data' AND TABLE_SCHEMA=DATABASE()")) {
+      return readColumn(statement, "name");
     }
-
-    return columns;
   }
 
   @Override
@@ -45,8 +35,25 @@ public class NexAuthMySQLDatabaseProvider extends NexAuthSQLDatabaseProvider {
     return "IGNORE";
   }
 
+  /**
+   * MySQL's default collations ignore case, so the plain comparison finds the name through the
+   * index of the column. Wrapping it in LOWER() would read the whole table instead.
+   */
   @Override
-  protected String addUnique(String column) {
-    return "CREATE UNIQUE INDEX %s_index ON librepremium_data(%s)".formatted(column, column);
+  protected String matchName() {
+    return caseInsensitive ? "last_nickname=?" : super.matchName();
+  }
+
+  @Override
+  protected void prepareNameLookup(Connection connection) throws SQLException {
+    try (var statement =
+        connection.prepareStatement(
+            "SELECT collation_name AS name FROM INFORMATION_SCHEMA.COLUMNS WHERE"
+                + " TABLE_NAME='librepremium_data' AND TABLE_SCHEMA=DATABASE()"
+                + " AND COLUMN_NAME='last_nickname'")) {
+      caseInsensitive =
+          readColumn(statement, "name").stream()
+              .anyMatch(name -> name != null && name.endsWith("_ci"));
+    }
   }
 }

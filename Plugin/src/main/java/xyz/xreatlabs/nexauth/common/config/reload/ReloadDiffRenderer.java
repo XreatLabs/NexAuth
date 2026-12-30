@@ -7,6 +7,7 @@
 package xyz.xreatlabs.nexauth.common.config.reload;
 
 import java.util.List;
+import java.util.Locale;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.event.HoverEvent;
@@ -23,8 +24,8 @@ public final class ReloadDiffRenderer {
   /**
    * Build a summary component with hover details.
    *
-   * @param configChanges changes from config.conf
-   * @param messageChanges changes from messages.conf
+   * @param configChanges changes from config.toml
+   * @param messageChanges changes from messages.toml
    * @return a TextComponent showing the summary with hover details
    */
   public static TextComponent render(
@@ -92,18 +93,33 @@ public final class ReloadDiffRenderer {
       case ADDED ->
           Component.text("  + ", NamedTextColor.GREEN)
               .append(Component.text(change.key() + ": ", NamedTextColor.WHITE))
-              .append(Component.text(truncate(change.newValue()), NamedTextColor.GREEN));
+              .append(
+                  Component.text(display(change.key(), change.newValue()), NamedTextColor.GREEN));
       case REMOVED ->
           Component.text("  - ", NamedTextColor.RED)
               .append(Component.text(change.key() + ": ", NamedTextColor.WHITE))
-              .append(Component.text(truncate(change.oldValue()), NamedTextColor.RED));
+              .append(Component.text(display(change.key(), change.oldValue()), NamedTextColor.RED));
       case CHANGED ->
           Component.text("  ~ ", NamedTextColor.YELLOW)
               .append(Component.text(change.key() + ": ", NamedTextColor.WHITE))
-              .append(Component.text(truncate(change.oldValue()), NamedTextColor.RED))
+              .append(Component.text(display(change.key(), change.oldValue()), NamedTextColor.RED))
               .append(Component.text(" → ", NamedTextColor.GRAY))
-              .append(Component.text(truncate(change.newValue()), NamedTextColor.GREEN));
+              .append(
+                  Component.text(display(change.key(), change.newValue()), NamedTextColor.GREEN));
     };
+  }
+
+  /** Values that must not show up in the chat of whoever reloads the plugin. */
+  private static boolean isSecret(String key) {
+    var name = key.substring(key.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+    return "jdbc-url".equals(name)
+        || "password".equals(name)
+        || "secret".equals(name)
+        || "token".equals(name);
+  }
+
+  private static String display(String key, String value) {
+    return isSecret(key) ? "<hidden>" : truncate(value);
   }
 
   private static String truncate(String value) {

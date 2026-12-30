@@ -47,6 +47,8 @@ Shared auth logic lives in:
 
 This package owns configuration, database providers, commands, metrics, doctor/status diagnostics, mail, premium auth, rate limiting, and shared listener behavior.
 
+Settings use `config.toml` and messages use `messages.toml`. Add typed settings in `common/config/ConfigurationKeys.java` or the corresponding database connector. The message catalog lives in `Plugin/src/main/resources/nexauth/messages.toml`. `TomlFile` adds missing defaults, `LegacyConfig` imports older HOCON files read-only, and `PluginConfiguration` publishes validated snapshots. Cover upgrades and reloads in `TomlConfigurationTest`. Use `TestNexAuth.boot` for existing files and `TestNexAuth.start` for inline TOML settings.
+
 ### Embedded Limbo
 
 The embedded limbo/protocol server lives in:
@@ -55,10 +57,19 @@ The embedded limbo/protocol server lives in:
 
 This code handles protocol-level compatibility. Per-version packet ids resolve through the packetevents-api mapping tables via `PacketRegistry`, the single seam to swap if a packetevents bump breaks `PacketType.prepare()`.
 
+How it fits together:
+
+- `LimboPackets` lays out every packet, `ProtocolSnapshot` holds the finished bytes for one protocol, built on first use and shared by all connections.
+- `LimboConnection` is the state machine of one player, `PacketFrames` adds the length prefixes and `VarIntFrameDecoder` reads them, `LimboServer` binds the port and `LimboTransport` owns the event loops shared by all limbo servers.
+- `KnownPacks` names the vanilla data a client may already have. Entries listed in it are sent without their contents, but only if the client confirms the pack; others get everything.
+
 Packet ids are only part of a new Minecraft version. Also check:
 
 - Registry and tag data: `Plugin/src/main/resources/dimension/`, captured with `tools/registry-capture/capture.py` and mapped in `RegistryData`.
+- Known packs: add the version to `KnownPacks` and run `tools/registry-capture/check_known_packs.py`, which compares our data with the vanilla jar.
 - Packet layouts: field changes in login success, join game, and chunk/light data have broken clients before. Decode the limbo with the vanilla client's codecs using `tools/limbo-probe/`; the integration test's stub client cannot catch a wrong layout on its own.
+
+Measure changes to it with `tools/limbo-bench/LimboBench.java`; its header explains how.
 
 ### Paper Premium Login
 
@@ -79,6 +90,10 @@ Run the optimized direct-Paper matrix:
 ```bash
 tools/test-env/bin/paper-boundary.sh
 ```
+
+Run the storage tests against real databases as well after changing `common/database/`: set `NEXAUTH_TEST_DATABASES` as shown in `NexAuthDatabaseServersTest`.
+
+`TestNexAuth` is a plugin with a real configuration and SQLite database but no server, for unit tests of the shared core.
 
 ### Code Quality Tools
 
